@@ -6,6 +6,18 @@ All notable changes to `planvortex-mcp` are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.16.0] — 2026-12-01
+
+### Added
+
+- **`upload_media` takes `ai_generated` and `ai_tool`**, to declare that a file is made or edited
+  with AI. The description tells the assistant to set it when the user says so or when it
+  generated the file itself, and never to guess: without it, PlanVortex reads the AI mark the file
+  carries in its metadata (C2PA or IPTC). TikTok shows its AI-generated label on marked files.
+  The mark goes in a `PUT` after the upload until the `planvortex` dependency sends it itself.
+- The `ai_generated` of an upload says who says so: `source` is `planvortex`, `user` or
+  `detected`, with `tool` and `found_in` when known.
+
 ## [0.15.0] — 2026-11-20
 
 ### Added

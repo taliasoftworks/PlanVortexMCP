@@ -203,6 +203,12 @@ Reading an arbitrary path is exactly what an injected prompt would ask for, so t
 disable the allowlist. In `--http` mode a local path is refused outright: it would be a path on the
 server, not on your machine. Pass a public https URL there.
 
+**Made with AI.** `upload_media` takes `ai_generated` (and optionally `ai_tool`). The assistant is
+told to set it when you say the file was made or edited with AI, or when it generated the file
+itself, and to leave it out otherwise: PlanVortex reads the AI mark a file already carries in its
+metadata (C2PA or IPTC) and marks it on its own. TikTok shows its AI-generated label on marked
+files.
+
 ## Which organization?
 
 Almost everything in PlanVortex hangs off an organization. The server resolves it in three steps:

@@ -38,6 +38,18 @@ const ALLOWED_EXTENSIONS = new Set(["mp4", "jpeg", "jpg", "png", "gif", "heic", 
 /** 200 MB. Por encima de esto no es un adjunto de una publicación, es otro problema. */
 const MAX_BYTES = 200 * 1024 * 1024;
 
+/**
+ * La marca de IA (fase 39 del servidor). Lo que se le dice al modelo es lo que hace falta para que
+ * no marque de más ni de menos: marcar cuando el usuario lo dice o cuando el fichero lo generó el
+ * propio asistente, y en cualquier otro caso NO decir nada, porque el servidor lee solo la marca
+ * que traiga el fichero (C2PA o IPTC). Un `false` «por si acaso» la taparía.
+ */
+const AI_GENERATED_DESCRIPTION =
+    "Set to true when the user says the file was made or edited with AI, or when you generated " +
+    "it yourself; TikTok then shows its AI-generated label. Set to false only when the user says " +
+    "it is not. Otherwise leave it out: PlanVortex reads the AI mark the file itself carries in its " +
+    "metadata (C2PA or IPTC). Never guess from the image or the file name.";
+
 export function registerUploadTools(server: McpServer, ctx: Context): void {
     const stdio = ctx.config.mode === "stdio";
     const sourceDescription = stdio
@@ -64,6 +76,12 @@ export function registerUploadTools(server: McpServer, ctx: Context): void {
                     .describe("Name to store it under. Deduced from the source when omitted.")
                     .optional(),
                 id_organization: z.string().describe("The PlanVortex organization id.").optional(),
+                ai_generated: z.boolean().describe(AI_GENERATED_DESCRIPTION).optional(),
+                ai_tool: z
+                    .string()
+                    .max(100)
+                    .describe("The AI tool the user named, for instance ElevenLabs. Only with ai_generated.")
+                    .optional(),
             }),
             outputSchema: z.object({
                 upload: z.object({
@@ -71,6 +89,16 @@ export function registerUploadTools(server: McpServer, ctx: Context): void {
                     name: z.string(),
                     file_type: z.string(),
                     file_format: z.string(),
+                    ai_generated: z
+                        .object({
+                            source: z.string(),
+                            provider: z.string().optional(),
+                            model: z.string().optional(),
+                            id_ai_plan: z.string().optional(),
+                            tool: z.string().optional(),
+                            found_in: z.string().optional(),
+                        })
+                        .optional(),
                 }),
                 already_existed: z.boolean(),
             }),
@@ -93,9 +121,28 @@ export function registerUploadTools(server: McpServer, ctx: Context): void {
             //El mismo fichero subido dos veces por un reintento del modelo es un fichero de más en
             //la biblioteca y un id distinto en la publicación (§ trampa 4).
             const key = fingerprint("upload_media", [idOrganization, filename, file.identity]);
-            const [upload, alreadyExisted] = await context.dedupe.run(key, () =>
+            const [created, alreadyExisted] = await context.dedupe.run(key, () =>
                 context.pv.uploads.create(idOrganization, { file: file.source, filename }),
             );
+
+            //La marca va en un PUT aparte: la librería `planvortex` de la que depende este servidor
+            //aún no manda `ai_generated` en la subida. Es idempotente, así que un reintento que el
+            //anti-duplicado resuelve con el fichero de antes la vuelve a aplicar sin daño. Al subir la
+            //dependencia, pasarla en `uploads.create` y quitar esto.
+            let upload = created;
+            if (args.ai_generated !== undefined) {
+                const response = await context.pv.request<{ upload: typeof created }>({
+                    method: "PUT",
+                    path:
+                        `/organizations/${encodeURIComponent(idOrganization)}` +
+                        `/uploads/${encodeURIComponent(created._id)}`,
+                    body: {
+                        ai_generated: args.ai_generated,
+                        ...(args.ai_generated && args.ai_tool ? { ai_tool: args.ai_tool } : {}),
+                    },
+                });
+                upload = response.data.upload ?? created;
+            }
 
             const view = projectUpload(upload);
             const preface = alreadyExisted ? "This file was already uploaded moments ago.\n\n" : "";

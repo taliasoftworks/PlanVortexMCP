@@ -4,6 +4,9 @@
  * Un test por trampa del roadmap. No son tests de cortesía: cada uno de éstos cubre algo que ya
  * salió mal en alguna parte del sistema, o que sólo se descubriría en la cuenta de un cliente.
  */
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { http, HttpResponse } from "msw";
 import { PlanVortexError } from "planvortex";
@@ -1188,6 +1191,67 @@ describe("trampa 6 — subir un fichero desde disco tiene allowlist", () => {
         expect((await find(httpMode))?.description).not.toContain("Absolute path");
         await stdio.close();
         await httpMode.close();
+    });
+});
+
+/**
+ * Fase 39 del servidor: declarar que un fichero está hecho con IA. Sin decir nada no se manda
+ * ningún PUT (decide el propio fichero, que el servidor lee al subirlo); con `ai_generated`, sí.
+ */
+describe("fase 39 — upload_media declara si el fichero está hecho con IA", () => {
+    const dir = mkdtempSync(join(tmpdir(), "pv-mcp-ai-"));
+    const file = join(dir, "promo.jpg");
+    writeFileSync(file, Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0]));
+    afterAll(() => rmSync(dir, { recursive: true, force: true }));
+    const uploaded = { _id: "up-1", name: "promo.jpg", file_type: "image", file_format: "jpeg" };
+
+    it("con ai_generated: true sube y marca, y la respuesta lo dice", async () => {
+        const bodies: unknown[] = [];
+        api.use(
+            organizations(ORG_A),
+            http.post(`${BASE_URL}/organizations/org-a/uploads`, () => HttpResponse.json({ upload: uploaded })),
+            http.put(`${BASE_URL}/organizations/org-a/uploads/up-1`, async ({ request }) => {
+                bodies.push(await request.json());
+                return HttpResponse.json({ upload: { ...uploaded, ai_generated: { source: "user", tool: "ElevenLabs" } } });
+            }),
+        );
+        const harness = await withServer({ uploadDirs: [dir] });
+        const result = await harness.client.callTool({
+            name: "upload_media",
+            arguments: { source: file, ai_generated: true, ai_tool: "ElevenLabs" },
+        });
+        expect(isError(result)).toBe(false);
+        expect(bodies).toEqual([{ ai_generated: true, ai_tool: "ElevenLabs" }]);
+        expect((result.structuredContent as { upload: { ai_generated?: unknown } }).upload.ai_generated).toEqual({ source: "user", tool: "ElevenLabs" });
+        await harness.close();
+    });
+
+    it("sin decir nada no hay PUT, y lo que el fichero traía se le enseña al modelo", async () => {
+        let puts = 0;
+        api.use(
+            organizations(ORG_A),
+            http.post(`${BASE_URL}/organizations/org-a/uploads`, () =>
+                HttpResponse.json({ upload: { ...uploaded, _id: "up-2", ai_generated: { source: "detected", found_in: "c2pa" } } }),
+            ),
+            http.put(`${BASE_URL}/organizations/org-a/uploads/:id`, () => {
+                puts++;
+                return HttpResponse.json({ upload: uploaded });
+            }),
+        );
+        const harness = await withServer({ uploadDirs: [dir] });
+        const result = await harness.client.callTool({ name: "upload_media", arguments: { source: file, filename: "otra.jpg" } });
+        expect(puts).toBe(0);
+        expect((result.structuredContent as { upload: { ai_generated?: unknown } }).upload.ai_generated).toEqual({ source: "detected", found_in: "c2pa" });
+        await harness.close();
+    });
+
+    it("la descripción le dice al modelo que no lo adivine", async () => {
+        const harness = await withServer();
+        const tool = (await harness.client.listTools()).tools.find((entry) => entry.name === "upload_media");
+        const schema = tool?.inputSchema as { properties: Record<string, { description?: string }>; required?: string[] };
+        expect(schema.properties.ai_generated?.description).toContain("Never guess");
+        expect(schema.required ?? []).not.toContain("ai_generated");
+        await harness.close();
     });
 });
 

@@ -196,11 +196,34 @@ export interface UploadView {
     file_type: string;
     file_format: string;
     /**
-     * Presente sólo si la imagen la generó un modelo. Con esto el modelo puede recordarle al
-     * usuario que, si la imagen pasa por real, etiquetarla ante su audiencia es cosa suya (art.
-     * 50.4 del AI Act). La fecha no se proyecta: no le dice nada.
+     * Presente sólo si el fichero está hecho o retocado con IA, y `source` dice quién lo dice:
+     * `planvortex` (lo generó el planificador, con su modelo), `user` (lo declaró quien lo subió) o
+     * `detected` (el propio fichero lo decía en su C2PA o su XMP de IPTC; fase 39 del servidor).
+     * Con esto el modelo puede recordarle al usuario que, si pasa por real, etiquetarlo ante su
+     * audiencia es cosa suya (art. 50.4 del AI Act). Las fechas no se proyectan: no le dicen nada.
      */
-    ai_generated?: { provider: string; model: string; id_ai_plan?: string };
+    ai_generated?: {
+        source: string;
+        provider?: string;
+        model?: string;
+        id_ai_plan?: string;
+        tool?: string;
+        found_in?: string;
+    };
+}
+
+/**
+ * La marca de IA tal como la manda el servidor desde la fase 39. La librería `planvortex` de la
+ * que depende este paquete todavía la tipa como en la fase 16 (sólo `provider`, `model`,
+ * `generated_at`, obligatorios): al subir la dependencia, sobra.
+ */
+interface AiMark {
+    source?: string;
+    provider?: string;
+    model?: string;
+    id_ai_plan?: string;
+    tool?: string;
+    found_in?: string;
 }
 
 /**
@@ -211,22 +234,27 @@ export interface UploadView {
  * conversación anterior ni para guardarla en un `resource` con `ttlMs` largo.
  */
 export function projectUpload(upload: Upload): UploadView {
-    const origin = upload.ai_generated;
+    const origin = upload.ai_generated as AiMark | undefined;
     return {
         id: upload._id,
         name: upload.name,
         file_type: String(upload.file_type),
         file_format: String(upload.file_format),
-        ...(origin === undefined
-            ? {}
-            : {
-                  ai_generated: {
-                      provider: origin.provider,
-                      model: origin.model,
-                      ...(origin.id_ai_plan === undefined ? {} : { id_ai_plan: origin.id_ai_plan }),
-                  },
-              }),
+        ...(origin === undefined || origin === null ? {} : { ai_generated: projectAiMark(origin) }),
     };
+}
+
+/** Sólo lo que trae: un campo vacío le diría al modelo que se miró y no había nada. */
+function projectAiMark(origin: AiMark): NonNullable<UploadView["ai_generated"]> {
+    //Lo marcado antes de la fase 39 no trae `source`: lo generó el planificador.
+    const view: NonNullable<UploadView["ai_generated"]> = { source: origin.source ?? "planvortex" };
+    for (const key of ["provider", "model", "id_ai_plan", "tool", "found_in"] as const) {
+        const value = origin[key];
+        if (typeof value === "string" && value) {
+            view[key] = value;
+        }
+    }
+    return view;
 }
 
 /** Lo que es un archivo para quien lo lee: basta para decir «trae una foto». */

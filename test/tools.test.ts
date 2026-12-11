@@ -34,7 +34,17 @@ const LIMITS = {
     //saber que redes EXISTEN: sin ella, create_publication rechaza la red antes de llamar.
     characters: { instagram: 2200, twitter: 280, bluesky: 300, linkedin: 3000, slack: 4000, pinterest: 800 },
     max_post_bytes: { bluesky: 3000 },
+    //La unidad de cada tope, como la manda el servidor desde la fase 1 de la 61
+    character_units: {
+        instagram: "utf16",
+        twitter: "x_weighted",
+        bluesky: "graphemes",
+        linkedin: "utf16",
+        slack: "utf16",
+        pinterest: "utf16",
+    },
     title_characters: { instagram: 0, youtube: 100, pinterest: 100 },
+    title_units: { instagram: "utf16", youtube: "utf16", pinterest: "code_points" },
     total_images: { instagram: 10, twitter: 4 },
     comment_characters: { instagram: 2200 },
     max_file_size_mb: { instagram: 100 },
@@ -511,11 +521,12 @@ describe("trampas 5 y 13 — errores que el modelo pueda usar, y validar antes d
         const harness = await withServer();
         const result = await harness.client.callTool({
             name: "create_publication",
-            arguments: { id_account: "acc-1", social_network: "twitter", text: "x".repeat(400) },
+            //En Instagram y no en X: X cuenta PESO, que aquí no se calcula y lo valida el servidor.
+            arguments: { id_account: "acc-1", social_network: "instagram", text: "x".repeat(2320) },
         });
         expect(isError(result)).toBe(true);
-        expect(textOf(result)).toContain("400 characters");
-        expect(textOf(result)).toContain("280");
+        expect(textOf(result)).toContain("2320 characters");
+        expect(textOf(result)).toContain("2200");
         //Y dice cuántos sobran, que es lo accionable.
         expect(textOf(result)).toContain("Remove 120");
         await harness.close();

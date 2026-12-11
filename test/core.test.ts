@@ -10,7 +10,7 @@ import { describe, expect, it, vi } from "vitest";
 import { CREDENTIALS_HELP, ConfigError, isLoopback, loadConfig, parseArgs } from "../src/config.js";
 import { TokenBucket } from "../src/ratelimit.js";
 import { DedupeCache, fingerprint } from "../src/dedupe.js";
-import { countText, validatePublication } from "../src/limits.js";
+import { countInUnit, countText, validatePublication } from "../src/limits.js";
 import { UNTRUSTED_NOTICE, neutralise, wrapUntrusted } from "../src/format/untrusted.js";
 import {
     clampLimit,
@@ -202,7 +202,8 @@ describe("trampa 4 — el anti-duplicado", () => {
 
 describe("los límites, en las dos unidades que hacen falta", () => {
     const limits = {
-        characters: { bluesky: 300, twitter: 280 },
+        characters: { bluesky: 300, twitter: 280, threads: 500 },
+        character_units: { bluesky: "graphemes", twitter: "x_weighted", threads: "graphemes" },
         max_post_bytes: { bluesky: 3000 },
         title_characters: { bluesky: 0 },
         total_images: { bluesky: 4, youtube: 0, google_business: 0 },
@@ -256,6 +257,40 @@ describe("los límites, en las dos unidades que hacen falta", () => {
         });
         expect(problems).toHaveLength(1);
         expect(problems[0]?.message).toContain("exactly one video");
+    });
+
+    /**
+     * X cuenta PESO (fase 1 de la 61): un enlace son 23 y un kanji 2. Aquí no se calcula —eso lo
+     * hace `twitter-text` en el servidor—, así que no se valida en local en ninguna dirección: ni se
+     * rechaza el tuit con un enlace largo que X publica, ni se da por bueno uno en kanji.
+     */
+    it("en X no valida el texto en local: el peso lo cuenta el servidor", () => {
+        const latin = "a".repeat(250);
+        const url = "https://www.example.com/blog/how-we-count-characters-on-every-social-network-0123";
+        expect(
+            validatePublication(limits, { social_network: "twitter", text: `${latin} ${url}` }),
+        ).toHaveLength(0);
+        expect(
+            validatePublication(limits, { social_network: "twitter", text: "x".repeat(400) }),
+        ).toHaveLength(0);
+    });
+
+    it("Threads cuenta grafemas: 300 emojis caben en 500", () => {
+        expect(
+            validatePublication(limits, { social_network: "threads", text: "🙂".repeat(300) }),
+        ).toHaveLength(0);
+        expect(
+            validatePublication(limits, { social_network: "threads", text: "🙂".repeat(501) }),
+        ).toHaveLength(1);
+    });
+
+    it("cuenta en la unidad que se le diga, y no se inventa la que no conoce", () => {
+        const family = "👨‍👩‍👧‍👦";
+        expect(countInUnit(family, "utf16")).toBe(11);
+        expect(countInUnit(family, "graphemes")).toBe(1);
+        expect(countInUnit(family, "code_points")).toBe(7);
+        expect(countInUnit(family, "x_weighted")).toBeUndefined();
+        expect(countInUnit(family, undefined)).toBeUndefined();
     });
 
     it("una red sin imágenes ni vídeo sigue sin aceptar ficheros", () => {

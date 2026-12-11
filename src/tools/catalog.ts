@@ -41,18 +41,28 @@ export function registerCatalogTools(server: McpServer, ctx: Context): void {
             description:
                 "The hard limits of every network: characters, post bytes, title length, number " +
                 "of images, video duration and file size. Check these before writing a post — the " +
-                "same text is fine on LinkedIn and rejected on X. Two of them are not " +
-                "interchangeable: Bluesky counts BOTH 300 characters and 3000 bytes, and an emoji " +
-                "is one character but several bytes.",
+                "same text is fine on LinkedIn and rejected on X. Each limit is counted in the " +
+                "unit given in characters_unit: utf16 (an emoji is 2), graphemes (an emoji is 1; " +
+                "Bluesky, Threads) or x_weighted (X: every link counts 23 however long it is, and " +
+                "an emoji or a Chinese, Japanese or Korean character counts 2). Bluesky counts " +
+                "BOTH 300 graphemes and 3000 bytes, and an emoji is one grapheme but several bytes.",
             inputSchema: z.object({}),
             annotations: { readOnlyHint: true, openWorldHint: false },
         },
         async (_args, context) => {
             const limits = await context.pv.catalog.socialLimits();
+            //`character_units` / `title_units` (fase 1 de la 61): la versión publicada de
+            //`planvortex` aún no los tipa.
+            const units = limits as typeof limits & {
+                character_units?: Record<string, string>;
+                title_units?: Record<string, string>;
+            };
             const networks = Object.keys(limits.characters ?? {}).sort();
             const rows = networks.map((network) => ({
                 network,
                 characters: limits.characters?.[network],
+                characters_unit: units.character_units?.[network],
+                title_unit: units.title_units?.[network],
                 max_post_bytes: limits.max_post_bytes?.[network],
                 title_characters: limits.title_characters?.[network],
                 total_images: limits.total_images?.[network],

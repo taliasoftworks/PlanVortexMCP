@@ -46,6 +46,40 @@ export function countText(text: string): { graphemes: number; bytes: number } {
 }
 
 /**
+ * LA UNIDAD de cada tope la publica el servidor desde la fase 1 de la 61 (`character_units` y
+ * `title_units` en `GET /social_limits`). Este fichero contaba grafemas en todas las redes menos
+ * Pinterest, y en X eso falla en las dos direcciones: X cuenta PESO, donde un enlace son 23 mida lo
+ * que mida y un kanji son 2. Un tuit de 250 letras con un enlace de 80 son 331 grafemas, aquí se
+ * rechazaba, y X lo publica (pesa 274).
+ *
+ * La versión publicada de `planvortex` aún no tipa estos dos mapas; por eso se leen con este tipo.
+ */
+type LimitsWithUnits = SocialLimits & {
+    character_units?: Record<string, string>;
+    title_units?: Record<string, string>;
+};
+
+/**
+ * Cuenta un texto, ya recortado como lo recorta el servidor, en la unidad que declara. Devuelve
+ * `undefined` cuando aquí no se sabe contar en ella, y entonces NO se valida en local: que conteste
+ * la API. Es el caso de `x_weighted` (el peso lo calcula `twitter-text`, que no viaja en este
+ * paquete; el 910 del servidor trae el peso y el tope en `data`), de una unidad nueva y de un
+ * servidor anterior a la fase, que no manda unidades.
+ */
+export function countInUnit(text: string, unit: string | undefined): number | undefined {
+    switch (unit) {
+        case "utf16":
+            return text.length;
+        case "graphemes":
+            return countText(text).graphemes;
+        case "code_points":
+            return Array.from(text).length;
+        default:
+            return undefined;
+    }
+}
+
+/**
  * Todo lo que se puede saber sin llamar a nadie. Devuelve la lista de problemas: si está vacía, la
  * publicación puede irse a la API.
  */
@@ -61,23 +95,28 @@ export function validatePublication(
     const network = input.social_network;
     const problems: LimitProblem[] = [];
     const text = input.text ?? "";
-    const { graphemes, bytes } = countText(text);
+    //El servidor mide el texto recortado: un salto de línea al final no cuenta.
+    const { graphemes, bytes } = countText(text.trim());
+    const units = limits as LimitsWithUnits;
 
-    //PINTEREST no cuenta en grafemas, y en ninguno de sus dos campos (medido contra la API, fase 5
-    //de su roadmap): la descripción en unidades UTF-16 —acepta 800 puntos de código pero GUARDA
-    //sólo las 800 primeras unidades, sin avisar— y el título en puntos de código. Los grafemas son
-    //siempre los MENOS de las tres cuentas, así que con ellos este fichero dejaba pasar lo que el
-    //servidor rechaza con el 995: la familia de cuatro es 1 grafema, 7 puntos y 11 unidades.
-    const pinterest = network === "pinterest";
-    const textLength = pinterest ? text.length : graphemes;
+    //Cada red en SU unidad (ver `countInUnit`). PINTEREST, por ejemplo, no cuenta en grafemas en
+    //ninguno de sus dos campos: la descripción en `utf16` —acepta 800 puntos de código pero GUARDA
+    //sólo las 800 primeras unidades— y el título en `code_points`. Los grafemas son siempre la
+    //MENOR de las cuentas, así que con ellos se dejaba pasar lo que el servidor rechaza con el 995.
+    const textLength = countInUnit(text.trim(), units.character_units?.[network]);
     const maxCharacters = limits.characters?.[network];
-    if (maxCharacters !== undefined && maxCharacters > 0 && textLength > maxCharacters) {
+    if (
+        textLength !== undefined &&
+        maxCharacters !== undefined &&
+        maxCharacters > 0 &&
+        textLength > maxCharacters
+    ) {
         problems.push({
             message:
                 `The text is ${textLength} characters and ${network} allows ${maxCharacters}. ` +
                 `Remove ${textLength - maxCharacters} characters.` +
-                (pinterest && textLength !== graphemes
-                    ? " Pinterest counts an emoji as two or more characters."
+                (units.character_units?.[network] === "utf16" && textLength !== graphemes
+                    ? ` ${network} counts an emoji as two or more characters.`
                     : ""),
         });
     }
@@ -101,7 +140,7 @@ export function validatePublication(
             });
         } else if (
             maxTitle !== undefined &&
-            (pinterest ? Array.from(input.title).length : countText(input.title).graphemes) > maxTitle
+            (countInUnit(input.title.trim(), units.title_units?.[network]) ?? 0) > maxTitle
         ) {
             problems.push({
                 message: `The title is longer than the ${maxTitle} characters ${network} allows.`,

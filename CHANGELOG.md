@@ -6,6 +6,16 @@ All notable changes to `planvortex-mcp` are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **Each network's text is checked in the unit the server declares**, read from the new
+  `character_units` and `title_units` in the social limits. Threads now counts graphemes, so 300
+  emojis fit in its 500, and a Pinterest title counts code points. **X is no longer checked
+  locally**: it counts weight (every link counts 23 however long it is, an emoji or a Chinese,
+  Japanese or Korean character counts 2), and counting graphemes rejected posts with a long link
+  that X publishes. The server answers `910` with the weight and the limit instead.
+  `get_social_limits` shows each network's `characters_unit` and `title_unit`.
+
 ## [0.16.0] — 2026-12-01
 
 ### Added

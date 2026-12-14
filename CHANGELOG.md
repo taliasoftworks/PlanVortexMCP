@@ -6,6 +6,8 @@ All notable changes to `planvortex-mcp` are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.17.0] — 2026-12-14
+
 ### Changed
 
 - **Each network's text is checked in the unit the server declares**, read from the new

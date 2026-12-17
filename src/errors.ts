@@ -23,6 +23,7 @@
 import { isPlanVortexError, type PlanVortexError } from "planvortex";
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import type { TransportMode } from "./config.js";
+import { toMegabytes } from "./format/project.js";
 import { log } from "./log.js";
 
 /** Un resultado de herramienta que el modelo lee como fallo, no como error de protocolo. */
@@ -110,6 +111,18 @@ function advice(error: PlanVortexError, asUser: boolean): string {
         error.code === 991
     ) {
         return rateAdvice(error);
+    }
+    //El tope de subida del DÍA, que cae en `file` (o sin familia, con `planvortex` 0.14), cuyo
+    //consejo es «revisa el formato y vuelve a subirlo»: justo lo que no sirve hasta medianoche.
+    if (error.code === 815) {
+        return dailyUploadAdvice(error);
+    }
+    //La cuenta EN PAUSA porque no cabe en el plan (fase 7 de cobros.md). Con `planvortex` 0.14
+    //llega SIN familia, y con una más nueva caería en `account`, cuyo consejo es reconectarla: no
+    //sirve de nada, porque sigue conectada. Va también en los `publication_errors` de lo que tenía
+    //programado.
+    if (error.code === 718) {
+        return pausedAccountAdvice(error);
     }
     //Los dos «aquí no hay comentarios», también por código. El 2600 nació fuera de todo rango
     //—con `planvortex` 0.14 llega SIN familia—, y el 945 cae en `publication`, cuyo consejo por
@@ -273,6 +286,47 @@ function rateAdvice(error: PlanVortexError): string {
         "Call get_social_limits for the per-hour and per-network daily caps."
     );
 }
+/**
+ * 815: el cliente ya ha subido hoy todo lo que su plan admite. Se parece a los frenos de ritmo, pero
+ * no se espera dentro de la conversación: el contador se pone a cero a medianoche. Y no se arregla
+ * borrando ficheros, que es lo primero que se le ocurre a un modelo al que le hablan de un tope.
+ *
+ * El tope salta con el primer fichero que NO CABE, así que uno más pequeño puede entrar todavía.
+ */
+function dailyUploadAdvice(error: PlanVortexError): string {
+    const { used_bytes, limit_bytes, resets_at } = error.data;
+    const figures =
+        typeof used_bytes === "number" && typeof limit_bytes === "number"
+            ? ` (${toMegabytes(used_bytes)} MB uploaded today, out of ${toMegabytes(limit_bytes)} MB)`
+            : "";
+    const when = typeof resets_at === "string" ? `, at ${resets_at}` : "";
+    return (
+        `The file is fine: it does not fit in what this client can upload today${figures}. The limit is ` +
+        `shared by all its organizations and resets at midnight${when}. Do not retry before then, and ` +
+        "do not suggest deleting files, because that does not free it up. Files already in the library " +
+        "can still be published. Tell the user when it resets, and upload this one after that."
+    );
+}
+
+/**
+ * El 718: la cuenta no está rota, está EN PAUSA porque el plan tiene menos plazas que cuentas
+ * conectadas. Ni reconectar ni reintentar la arreglan, y el modelo tampoco puede elegir cuáles
+ * quedan activas: eso es `PUT /clients/:id/plan_accounts`, que pide un usuario, y se elige una vez.
+ *
+ * Se EXPLICA sin vender (trampa 12 de chatgpt.md): no se dice que el plan tenga que crecer.
+ */
+function pausedAccountAdvice(error: PlanVortexError): string {
+    const network = typeof error.data.social_network === "string" ? ` (${error.data.social_network})` : "";
+    return (
+        `This account${network} is paused, not broken: the client's PlanVortex plan has fewer account ` +
+        "slots than connected accounts, so it stays connected and keeps its history, but it publishes " +
+        "nothing, and posts scheduled on it do not go out. Reconnecting it will not change that, and " +
+        "retrying will fail the same way. Do not retry: tell the user. Which accounts stay active is " +
+        "chosen in the PlanVortex panel by whoever manages the plan, and a paused account becomes " +
+        "active again once it fits in the plan."
+    );
+}
+
 /**
  * No hay comentarios que leer ni a los que responder: ni es transitorio ni hay nada que corregir.
  *

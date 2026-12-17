@@ -6,6 +6,31 @@ All notable changes to `planvortex-mcp` are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.18.0] — 2026-12-17
+
+**No PlanVortex plan limits storage any more**, so the assistant stops hearing about it.
+
+### Changed
+
+- **`get_plan_use` drops `storage_mb` and gives `daily_upload_mb`**: what the client has uploaded
+  today, its daily limit and when it resets. In `structuredContent`, `space` is gone from `limits`,
+  `used` and `assigned`, and the daily figures come inside `limits` and `used`, so the output schema
+  does not change. The description says that storage is unlimited and that deleting files does not
+  free up the daily limit.
+- **`upload_media` says that files expire**: one that nobody uses is deleted after 30, 60 or 90 days,
+  depending on the plan, so a file should be uploaded when it is going to be used.
+- The `weekly_plan` prompt no longer asks to check the storage.
+
+### Fixed
+
+- **Error 815 (daily upload limit) has its own advice.** It used to get the one for rejected files:
+  check the format and upload it again. Now it gives the figures and the time of the reset, and says
+  not to retry before then and not to suggest deleting files.
+- **Error 718 (an account paused by the plan) is no longer treated as a broken account.** The
+  account is still connected: the plan has fewer account slots than connected accounts. The advice
+  says that reconnecting or retrying will not help and that the active accounts are chosen in the
+  PlanVortex panel, without telling the user to pay for more.
+
 ## [0.17.0] — 2026-12-14
 
 ### Changed

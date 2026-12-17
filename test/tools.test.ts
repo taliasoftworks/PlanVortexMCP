@@ -514,6 +514,108 @@ describe("las publicaciones son ilimitadas, y el agente tiene que saberlo", () =
         await harness.close();
     });
 });
+
+describe("el espacio no tiene límite, y lo que se sube al día sí", () => {
+    const GB = 1024 * 1024 * 1024;
+    const use = {
+        actual_use: { accounts: 2, space: 734_003_200, integrations: 0, users: 1, publications: 137 },
+        actual_asigned: { accounts: 2, integrations: 0 },
+        limits: { accounts: 6, integrations: 1 },
+        daily_upload: { used: 120 * 1024 * 1024, limit: 6 * GB, resets_at: "2026-12-16T23:00:00.000Z" },
+    };
+    const planUse = (body: object) =>
+        http.get(`${BASE_URL}/organizations/org-a/use`, () => HttpResponse.json(body));
+
+    it("get_plan_use da lo subido hoy, su tope y cuándo se reinicia", async () => {
+        api.use(organizations(ORG_A), planUse(use));
+        const harness = await withServer();
+        const result = await harness.client.callTool({ name: "get_plan_use", arguments: {} });
+        expect(isError(result)).toBe(false);
+        const text = textOf(result);
+        expect(text).toContain("daily_upload_mb");
+        expect(text).toContain("used: 120");
+        expect(text).toContain("limit: 6144");
+        expect(text).toContain("2026-12-16T23:00:00.000Z");
+        //Dentro de los dos registros abiertos: el esquema de salida no admite una clave nueva al lado.
+        expect(result.structuredContent).toEqual({
+            limits: {
+                accounts: 6,
+                integrations: 1,
+                daily_upload_mb: 6144,
+                daily_upload_resets_at: "2026-12-16T23:00:00.000Z",
+            },
+            used: { accounts: 2, integrations: 0, users: 1, publications: 137, daily_upload_mb: 120 },
+            assigned: { accounts: 2, integrations: 0 },
+        });
+        await harness.close();
+    });
+
+    it("un servidor anterior, con espacio y sin tope del día, no le cuela un límite al modelo", async () => {
+        api.use(
+            organizations(ORG_A),
+            planUse({
+                actual_use: use.actual_use,
+                actual_asigned: { ...use.actual_asigned, space: 1 },
+                limits: { ...use.limits, space: 2 },
+            }),
+        );
+        const harness = await withServer();
+        const result = await harness.client.callTool({ name: "get_plan_use", arguments: {} });
+        expect(isError(result)).toBe(false);
+        expect(textOf(result)).not.toContain("storage");
+        expect(textOf(result)).not.toContain("daily_upload_mb");
+        expect(JSON.stringify(result.structuredContent)).not.toContain("space");
+        await harness.close();
+    });
+
+    it("las descripciones lo dicen: sin límite de espacio, y lo que nadie usa caduca", async () => {
+        const harness = await withServer();
+        const { tools } = await harness.client.listTools();
+        const description = (name: string) => tools.find((tool) => tool.name === name)?.description ?? "";
+        expect(description("get_plan_use")).toContain("STORAGE IS UNLIMITED");
+        expect(description("get_plan_use")).toContain("resets at midnight");
+        expect(description("upload_media")).toContain("30, 60 or 90 days");
+        await harness.close();
+    });
+
+    it("el 815 manda esperar a medianoche, ni reintentar ni borrar, en los dos modos", () => {
+        const error = new PlanVortexError(815, "Daily upload limit reached for your plan", {
+            status: 429,
+            data: { used_bytes: 1000 * 1024 * 1024, limit_bytes: GB, resets_at: "2026-12-16T23:00:00.000Z" },
+        });
+        for (const mode of ["stdio", "hosted"] as const) {
+            const text = explainError(error, mode);
+            expect(text).toContain("1000 MB uploaded today, out of 1024 MB");
+            expect(text).toContain("resets at midnight, at 2026-12-16T23:00:00.000Z");
+            expect(text).toContain("Do not retry before then");
+            expect(text).toContain("do not suggest deleting files");
+            //El consejo de la familia `file`, que manda a subirlo otra vez, es el que no vale aquí.
+            expect(text).not.toContain("Check the format");
+        }
+        //Sin `data` no se inventa ni las cifras ni la hora.
+        const bare = explainError(new PlanVortexError(815, "Daily upload limit reached for your plan"));
+        expect(bare).toContain("resets at midnight.");
+        expect(bare).not.toContain("undefined");
+    });
+
+    //El 718 (fase 7 de cobros.md): la cuenta está en pausa porque no cabe en el plan. Antes caía en
+    //el consejo genérico, o en el de la familia `account`, que manda a reconectarla.
+    it("el 718 dice que la cuenta está en pausa por el plan: ni reconectar ni reintentar, en los dos modos", () => {
+        const error = new PlanVortexError(718, "This account is paused because it doesn't fit in the current plan", {
+            status: 403,
+            data: { id_account: "acc-1", social_network: "instagram" },
+        });
+        for (const mode of ["stdio", "hosted"] as const) {
+            const text = explainError(error, mode);
+            expect(text).toContain("This account (instagram) is paused, not broken");
+            expect(text).toContain("Reconnecting it will not change that");
+            expect(text).toContain("Do not retry");
+            expect(text).not.toContain("create_connect_link");
+            expect(text).not.toMatch(/grow|bigger|upgrade|pay more|paying|pricing|subscribe|purchase|\bbuy\b/i);
+        }
+        expect(explainError(new PlanVortexError(718, "Paused"))).toContain("This account is paused");
+    });
+});
 describe("trampas 5 y 13 — errores que el modelo pueda usar, y validar antes de llamar", () => {
     it("un texto demasiado largo se rechaza SIN llegar a la API", async () => {
         //Sin handler de `publish`: si la herramienta llamara, msw haría fallar el test.

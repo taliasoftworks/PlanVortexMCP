@@ -15,6 +15,7 @@ import {
     paginationNote,
     projectAccount,
     projectOrganization,
+    projectPlanUse,
 } from "../format/project.js";
 import { defineTool } from "./register.js";
 
@@ -141,12 +142,16 @@ export function registerContextTools(server: McpServer, ctx: Context): void {
             title: "Get plan usage",
             description:
                 "What the organization's plan allows and what it has already used: accounts, " +
-                "storage and integrations. Check this before promising the user a connected " +
-                "account — a plan limit is not a transient error and retrying never fixes it. " +
+                "integrations and how much can still be uploaded today. Check this before promising " +
+                "the user a connected account — a plan limit is not a transient error and retrying " +
+                "never fixes it. " +
                 "PUBLICATIONS ARE UNLIMITED on every plan: the count is reported for context and " +
                 "has no ceiling, so never refuse to schedule posts over it. What can stop a batch " +
                 "is rate — a per-hour cap per account and a daily cap per network, both in " +
-                "get_social_limits — and that one IS transient: waiting fixes it.",
+                "get_social_limits — and that one IS transient: waiting fixes it. STORAGE IS " +
+                "UNLIMITED too. What has a limit is how much is uploaded in a day (daily_upload_mb), " +
+                "shared by every organization of the client: it resets at midnight, and deleting " +
+                "files does not free it up.",
             inputSchema: z.object({ id_organization: OrganizationArg }),
             outputSchema: z.object({
                 limits: z.record(z.string(), z.unknown()),
@@ -158,6 +163,7 @@ export function registerContextTools(server: McpServer, ctx: Context): void {
         async (args, context) => {
             const idOrganization = await context.resolveOrganization(args.id_organization);
             const use = await context.pv.dashboard.use(idOrganization);
+            const view = projectPlanUse(use);
             const rows = [
                 //`limit` va como texto a proposito. Las publicaciones son ilimitadas desde el
                 //02-09-2026, asi que `use.limits.publications` ya no existe — y `asLines` se come
@@ -170,14 +176,19 @@ export function registerContextTools(server: McpServer, ctx: Context): void {
                     limit: "unlimited (rate-limited instead, see get_social_limits)",
                 },
                 { metric: "accounts", used: use.actual_use.accounts, limit: use.limits.accounts },
-                { metric: "storage_mb", used: use.actual_use.space, limit: use.limits.space },
                 { metric: "integrations", used: use.actual_use.integrations, limit: use.limits.integrations },
+                ...(view.daily_upload === undefined
+                    ? []
+                    : [
+                          {
+                              metric: "daily_upload_mb",
+                              used: view.daily_upload.used_mb,
+                              limit: view.daily_upload.limit_mb,
+                              resets_at: view.daily_upload.resets_at,
+                          },
+                      ]),
             ];
-            return toolOk(asLines(rows), {
-                limits: use.limits,
-                used: use.actual_use,
-                assigned: use.actual_asigned,
-            });
+            return toolOk(asLines(rows), { limits: view.limits, used: view.used, assigned: view.assigned });
         },
     );
 

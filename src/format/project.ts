@@ -22,6 +22,7 @@ import {
     type Conversation,
     type Message,
     type Organization,
+    type PlanUse,
     type Publication,
     type TopPublication,
     type Upload,
@@ -69,6 +70,60 @@ export interface OrganizationView {
 
 export function projectOrganization(organization: Organization): OrganizationView {
     return { id: organization._id, name: organization.name };
+}
+
+/** Lo que enseña `get_plan_use`: lo mismo que manda el servidor, sin el espacio y con el tope del día. */
+export interface PlanUseView {
+    limits: Record<string, unknown>;
+    used: Record<string, unknown>;
+    assigned: Record<string, unknown>;
+    daily_upload?: { used_mb: number; limit_mb: number; resets_at: string };
+}
+
+/**
+ * El consumo del plan, con dos arreglos.
+ *
+ * - **Fuera `space`.** Ningún plan limita el espacio desde diciembre de 2026. En `used` es un número
+ *   de BYTES sin unidad, y un servidor anterior manda todavía su límite en GB: las dos cosas le
+ *   cuentan al modelo un tope que no existe.
+ * - **Dentro, el tope de subida del día**, que sí existe. Va en `limits` y en `used`, que son
+ *   registros abiertos, y no como una clave nueva al lado: el esquema de salida no admite claves de
+ *   más, y un plugin de ChatGPT ya publicado conserva el esquema con el que se aprobó.
+ *
+ * `daily_upload` se lee a mano: `planvortex` 0.14 no lo tipa, y un servidor anterior no lo manda.
+ */
+export function projectPlanUse(use: PlanUse): PlanUseView {
+    const daily = (use as { daily_upload?: { used: number; limit: number; resets_at: string } }).daily_upload;
+    const daily_upload = daily && {
+        used_mb: toMegabytes(daily.used),
+        limit_mb: toMegabytes(daily.limit),
+        resets_at: daily.resets_at,
+    };
+    const limits = withoutSpace(use.limits);
+    const used = withoutSpace(use.actual_use);
+    const assigned = withoutSpace(use.actual_asigned);
+    if (!daily_upload) {
+        return { limits, used, assigned };
+    }
+    return {
+        limits: {
+            ...limits,
+            daily_upload_mb: daily_upload.limit_mb,
+            daily_upload_resets_at: daily_upload.resets_at,
+        },
+        used: { ...used, daily_upload_mb: daily_upload.used_mb },
+        assigned,
+        daily_upload,
+    };
+}
+
+function withoutSpace(resources: object): Record<string, unknown> {
+    return Object.fromEntries(Object.entries(resources).filter(([name]) => name !== "space"));
+}
+
+/** Con un decimal, y hacia arriba: «0» con algo subido, o un hueco que no existe, sería mentira. */
+export function toMegabytes(bytes: number): number {
+    return Math.ceil((bytes / 1024 / 1024) * 10) / 10;
 }
 
 export interface AccountView {

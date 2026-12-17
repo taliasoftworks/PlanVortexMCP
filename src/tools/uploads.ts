@@ -68,7 +68,10 @@ export function registerUploadTools(server: McpServer, ctx: Context): void {
             description:
                 "Put an image or video into an organization's file library and get back the id " +
                 `that create_publication consumes in files. ${sourceDescription} ` +
-                "Accepted formats: jpg, jpeg, png, gif, mp4, heic, heif.",
+                "Accepted formats: jpg, jpeg, png, gif, mp4, heic, heif. Upload a file when you are " +
+                "going to use it: the library is not an archive, and a file that nobody uses is " +
+                "deleted after 30, 60 or 90 days, depending on the plan. Files in a scheduled post " +
+                "are kept until it goes out; a draft does not keep its files.",
             inputSchema: z.object({
                 source: z.string().describe(sourceDescription),
                 filename: z

@@ -209,6 +209,11 @@ itself, and to leave it out otherwise: PlanVortex reads the AI mark a file alrea
 metadata (C2PA or IPTC) and marks it on its own. TikTok shows its AI-generated label on marked
 files.
 
+**What is uploaded does not stay forever.** A file that nobody uses is deleted after 30, 60 or 90
+days, depending on the plan, and one in a scheduled post is kept until it goes out. No plan limits
+how much space files take up, but there is a limit to what a client uploads in a day: `get_plan_use`
+shows it, and past it `upload_media` answers error 815 until midnight.
+
 ## Which organization?
 
 Almost everything in PlanVortex hangs off an organization. The server resolves it in three steps:

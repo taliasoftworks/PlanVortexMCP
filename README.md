@@ -247,7 +247,8 @@ Longer write-ups on planvortex.com:
 
 ## Links
 
-- [PlanVortex for developers](https://planvortex.com/en/developers)
+- [How to connect each assistant](https://planvortex.com/en/docs/ai-assistants), in the PlanVortex documentation
+- [The PlanVortex API](https://planvortex.com/en/docs): guides and every endpoint
 - [`planvortex` for Node](https://www.npmjs.com/package/planvortex) · [`planvortex` for Python](https://pypi.org/project/planvortex/)
 - [Security policy](SECURITY.md) · [Changelog](CHANGELOG.md)
 

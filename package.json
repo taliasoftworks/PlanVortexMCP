@@ -1,6 +1,6 @@
 {
     "name": "planvortex-mcp",
-    "version": "0.18.0",
+    "version": "0.18.1",
     "description": "Official MCP server for PlanVortex: let your AI assistant schedule posts, read the comment inbox and reply to messages across all your social networks.",
     "keywords": [
         "mcp",
@@ -13,7 +13,7 @@
         "ai-agent"
     ],
     "mcpName": "io.github.taliasoftworks/planvortex",
-    "homepage": "https://planvortex.com/en/developers",
+    "homepage": "https://planvortex.com/en/docs/ai-assistants",
     "bugs": {
         "url": "https://github.com/taliasoftworks/PlanVortexMCP/issues"
     },

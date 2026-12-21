@@ -87,7 +87,7 @@ export function protectedResourceMetadata(hosted: HostedConfig): Record<string, 
         scopes_supported: [...SCOPES],
         bearer_methods_supported: ["header"],
         resource_name: "PlanVortex",
-        resource_documentation: "https://planvortex.com/developers",
+        resource_documentation: "https://planvortex.com/en/docs/ai-assistants",
     };
 }
 

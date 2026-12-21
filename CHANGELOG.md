@@ -6,6 +6,14 @@ All notable changes to `planvortex-mcp` are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.18.1] — 2026-12-21
+
+### Changed
+
+- The links to the documentation point to its page about assistants,
+  <https://planvortex.com/en/docs/ai-assistants>: the README, the manifests, the text of `--help`, the message
+  shown when the credentials are missing and `resource_documentation` in the hosted server's metadata.
+
 ## [0.18.0] — 2026-12-17
 
 **No PlanVortex plan limits storage any more**, so the assistant stops hearing about it.

@@ -13,7 +13,7 @@ import type { LogLevel } from "./log.js";
 
 /** Cómo se anuncia el servidor. La versión la sube el release, no la mano. */
 export const SERVER_NAME = "planvortex";
-export const VERSION = "0.18.0";
+export const VERSION = "0.18.1";
 
 /** El `User-Agent` con el que este servidor se distingue de la librería en los logs del API. */
 export const USER_AGENT = `planvortex-mcp/${VERSION}`;
@@ -146,7 +146,7 @@ export const CREDENTIALS_HELP = [
     "",
     "These come from an app in your PlanVortex account, and every plan has apps — the free one",
     "included. Create one in the PlanVortex panel (Settings -> Apps) and pass the credentials in",
-    "the env block of your MCP client configuration. See https://planvortex.com/developers",
+    "the env block of your MCP client configuration. See https://planvortex.com/en/docs/ai-assistants",
 ].join("\n");
 
 const LOG_LEVELS = ["debug", "info", "warn", "error", "silent"] as const;
@@ -473,4 +473,4 @@ organization, ALLOW_AI, AUTH_TOKEN and UPLOAD_DIRS, and needs instead:
   PLANVORTEX_MCP_OPENAI_APPS_CHALLENGE  optional — token served at /.well-known/openai-apps-challenge
   PLANVORTEX_MCP_GLAMA_CLAIM            optional — claim served at <endpoint>/.well-known/glama.json
 
-Docs: https://planvortex.com/developers`;
+Docs: https://planvortex.com/en/docs/ai-assistants`;

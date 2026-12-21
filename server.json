@@ -7,14 +7,14 @@
         "url": "https://github.com/taliasoftworks/PlanVortexMCP",
         "source": "github"
     },
-    "websiteUrl": "https://planvortex.com/en/developers",
-    "version": "0.18.0",
+    "websiteUrl": "https://planvortex.com/en/docs/ai-assistants",
+    "version": "0.18.1",
     "packages": [
         {
             "registryType": "npm",
             "registryBaseUrl": "https://registry.npmjs.org",
             "identifier": "planvortex-mcp",
-            "version": "0.18.0",
+            "version": "0.18.1",
             "runtimeHint": "npx",
             "transport": { "type": "stdio" },
             "environmentVariables": [

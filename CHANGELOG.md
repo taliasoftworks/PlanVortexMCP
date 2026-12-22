@@ -6,6 +6,28 @@ All notable changes to `planvortex-mcp` are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.19.0] — 2026-12-22
+
+**The comment and message inbox works on the free plan**, with a monthly number of replies, and the assistant now
+hears what that means.
+
+### Added
+
+- `get_plan_use` reports `replies_this_month`: the replies sent from the inbox this month, comments and private
+  messages together, the limit (`unlimited` on the paid plans) and when it starts again. It goes inside `limits` and
+  `used`, like the daily upload, so the output schema does not change. A server from before December 2026 does not
+  send it and the row is left out.
+
+### Changed
+
+- Error 515 is now the free plan's replies running out. The advice gives how many were sent, the limit and when it
+  starts again, tells the assistant not to retry and not to send the reply another way, and says reading, hiding and
+  marking as read still work.
+- Error 516 on the free inbox says which case it is: a message to someone who has not written first, a template, or
+  the X inbox. Without that data it is the plan advice it always was. Neither one pushes the user to pay.
+- The descriptions of `list_comments`, `reply_to_comment`, `send_message` and `get_plan_use` say what changes on the
+  free plan.
+
 ## [0.18.1] — 2026-12-21
 
 ### Changed

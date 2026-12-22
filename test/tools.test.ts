@@ -176,7 +176,11 @@ describe("trampa 2 — el texto de terceros va envuelto y marcado", () => {
             http.get(`${BASE_URL}/organizations/org-a/comments`, () =>
                 HttpResponse.json(
                     paged("comments", [
-                        { ...comment, text: "", files_urls: [{ url: "https://cdn.example/f.jpg", mime_type: "image/jpeg" }] },
+                        {
+                            ...comment,
+                            text: "",
+                            files_urls: [{ url: "https://cdn.example/f.jpg", mime_type: "image/jpeg" }],
+                        },
                     ]),
                 ),
             ),
@@ -550,6 +554,35 @@ describe("el espacio no tiene límite, y lo que se sube al día sí", () => {
         await harness.close();
     });
 
+    it("get_plan_use da las respuestas del mes: con tope en el gratuito y sin él en los de pago", async () => {
+        const free = { used: 12, limit: 30, resets_at: "2027-01-01T00:00:00.000+01:00" };
+        api.use(organizations(ORG_A), planUse({ ...use, replies: free }));
+        const harness = await withServer();
+        const result = await harness.client.callTool({ name: "get_plan_use", arguments: {} });
+        expect(isError(result)).toBe(false);
+        const text = textOf(result);
+        expect(text).toContain("replies_this_month");
+        expect(text).toContain("used: 12");
+        expect(text).toContain("limit: 30");
+        const content = result.structuredContent as {
+            limits: Record<string, unknown>;
+            used: Record<string, unknown>;
+        };
+        expect(content.limits.replies_this_month).toBe(30);
+        expect(content.limits.replies_resets_at).toBe(free.resets_at);
+        expect(content.used.replies_this_month).toBe(12);
+        await harness.close();
+
+        api.use(organizations(ORG_A), planUse({ ...use, replies: { ...free, used: 340, limit: null } }));
+        const paid = await withServer();
+        const unlimited = await paid.client.callTool({ name: "get_plan_use", arguments: {} });
+        expect(textOf(unlimited)).toContain("unlimited");
+        expect(
+            (unlimited.structuredContent as { limits: Record<string, unknown> }).limits.replies_this_month,
+        ).toBe("unlimited");
+        await paid.close();
+    });
+
     it("un servidor anterior, con espacio y sin tope del día, no le cuela un límite al modelo", async () => {
         api.use(
             organizations(ORG_A),
@@ -601,17 +634,23 @@ describe("el espacio no tiene límite, y lo que se sube al día sí", () => {
     //El 718 (fase 7 de cobros.md): la cuenta está en pausa porque no cabe en el plan. Antes caía en
     //el consejo genérico, o en el de la familia `account`, que manda a reconectarla.
     it("el 718 dice que la cuenta está en pausa por el plan: ni reconectar ni reintentar, en los dos modos", () => {
-        const error = new PlanVortexError(718, "This account is paused because it doesn't fit in the current plan", {
-            status: 403,
-            data: { id_account: "acc-1", social_network: "instagram" },
-        });
+        const error = new PlanVortexError(
+            718,
+            "This account is paused because it doesn't fit in the current plan",
+            {
+                status: 403,
+                data: { id_account: "acc-1", social_network: "instagram" },
+            },
+        );
         for (const mode of ["stdio", "hosted"] as const) {
             const text = explainError(error, mode);
             expect(text).toContain("This account (instagram) is paused, not broken");
             expect(text).toContain("Reconnecting it will not change that");
             expect(text).toContain("Do not retry");
             expect(text).not.toContain("create_connect_link");
-            expect(text).not.toMatch(/grow|bigger|upgrade|pay more|paying|pricing|subscribe|purchase|\bbuy\b/i);
+            expect(text).not.toMatch(
+                /grow|bigger|upgrade|pay more|paying|pricing|subscribe|purchase|\bbuy\b/i,
+            );
         }
         expect(explainError(new PlanVortexError(718, "Paused"))).toContain("This account is paused");
     });
@@ -865,6 +904,34 @@ describe("trampas 5 y 13 — errores que el modelo pueda usar, y validar antes d
                 );
             }
         }
+    });
+
+    //Fase 56 del servidor: la bandeja está en el gratuito con un cupo de respuestas al mes. El 515
+    //trae sus cifras y el 516, por qué; los dos se explican, ninguno empuja a pagar.
+    it("un 515 dice cuántas respuestas van, el tope y cuándo vuelve, sin empujar a pagar", () => {
+        const data = { used: 30, limit: 30, resets_at: "2027-01-01T00:00:00.000+01:00" };
+        for (const mode of ["stdio", "hosted"] as const) {
+            const text = explainError(new PlanVortexError(515, "Monthly reply limit", { data }), mode);
+            expect(text, mode).toContain("30 of 30");
+            expect(text, mode).toContain("2027-01-01T00:00:00.000+01:00");
+            expect(text, mode).toMatch(/do not retry/i);
+            expect(text, mode).not.toContain("PLANVORTEX_CLIENT_SECRET");
+            expect(text, mode).not.toMatch(
+                /grow|bigger|upgrade|pay more|paying|pricing|subscribe|purchase|\bbuy\b|trial/i,
+            );
+        }
+    });
+
+    it("un 516 de la bandeja gratuita dice qué fue: escribir primero, una plantilla o X", () => {
+        const advice = (data: Record<string, unknown>) =>
+            explainError(new PlanVortexError(516, "This funcionality requires a paid plan", { data }));
+        expect(advice({ reason: "start_conversation", social_network: "bluesky" })).toContain(
+            "already written",
+        );
+        expect(advice({ reason: "template", social_network: "whatsapp" })).toMatch(/templates are not part/i);
+        expect(advice({ social_network: "twitter" })).toContain("The X inbox");
+        //Sin datos (plantillas, contactos a mano): el consejo de plan de siempre
+        expect(advice({})).toContain("PLAN limitation");
     });
 
     it("un 512 manda a create_connect_link, no a cambiar las credenciales", async () => {
@@ -1322,10 +1389,14 @@ describe("fase 39 — upload_media declara si el fichero está hecho con IA", ()
         const bodies: unknown[] = [];
         api.use(
             organizations(ORG_A),
-            http.post(`${BASE_URL}/organizations/org-a/uploads`, () => HttpResponse.json({ upload: uploaded })),
+            http.post(`${BASE_URL}/organizations/org-a/uploads`, () =>
+                HttpResponse.json({ upload: uploaded }),
+            ),
             http.put(`${BASE_URL}/organizations/org-a/uploads/up-1`, async ({ request }) => {
                 bodies.push(await request.json());
-                return HttpResponse.json({ upload: { ...uploaded, ai_generated: { source: "user", tool: "ElevenLabs" } } });
+                return HttpResponse.json({
+                    upload: { ...uploaded, ai_generated: { source: "user", tool: "ElevenLabs" } },
+                });
             }),
         );
         const harness = await withServer({ uploadDirs: [dir] });
@@ -1335,7 +1406,9 @@ describe("fase 39 — upload_media declara si el fichero está hecho con IA", ()
         });
         expect(isError(result)).toBe(false);
         expect(bodies).toEqual([{ ai_generated: true, ai_tool: "ElevenLabs" }]);
-        expect((result.structuredContent as { upload: { ai_generated?: unknown } }).upload.ai_generated).toEqual({ source: "user", tool: "ElevenLabs" });
+        expect(
+            (result.structuredContent as { upload: { ai_generated?: unknown } }).upload.ai_generated,
+        ).toEqual({ source: "user", tool: "ElevenLabs" });
         await harness.close();
     });
 
@@ -1344,7 +1417,13 @@ describe("fase 39 — upload_media declara si el fichero está hecho con IA", ()
         api.use(
             organizations(ORG_A),
             http.post(`${BASE_URL}/organizations/org-a/uploads`, () =>
-                HttpResponse.json({ upload: { ...uploaded, _id: "up-2", ai_generated: { source: "detected", found_in: "c2pa" } } }),
+                HttpResponse.json({
+                    upload: {
+                        ...uploaded,
+                        _id: "up-2",
+                        ai_generated: { source: "detected", found_in: "c2pa" },
+                    },
+                }),
             ),
             http.put(`${BASE_URL}/organizations/org-a/uploads/:id`, () => {
                 puts++;
@@ -1352,16 +1431,24 @@ describe("fase 39 — upload_media declara si el fichero está hecho con IA", ()
             }),
         );
         const harness = await withServer({ uploadDirs: [dir] });
-        const result = await harness.client.callTool({ name: "upload_media", arguments: { source: file, filename: "otra.jpg" } });
+        const result = await harness.client.callTool({
+            name: "upload_media",
+            arguments: { source: file, filename: "otra.jpg" },
+        });
         expect(puts).toBe(0);
-        expect((result.structuredContent as { upload: { ai_generated?: unknown } }).upload.ai_generated).toEqual({ source: "detected", found_in: "c2pa" });
+        expect(
+            (result.structuredContent as { upload: { ai_generated?: unknown } }).upload.ai_generated,
+        ).toEqual({ source: "detected", found_in: "c2pa" });
         await harness.close();
     });
 
     it("la descripción le dice al modelo que no lo adivine", async () => {
         const harness = await withServer();
         const tool = (await harness.client.listTools()).tools.find((entry) => entry.name === "upload_media");
-        const schema = tool?.inputSchema as { properties: Record<string, { description?: string }>; required?: string[] };
+        const schema = tool?.inputSchema as {
+            properties: Record<string, { description?: string }>;
+            required?: string[];
+        };
         expect(schema.properties.ai_generated?.description).toContain("Never guess");
         expect(schema.required ?? []).not.toContain("ai_generated");
         await harness.close();
@@ -1586,7 +1673,9 @@ describe("linkedin — el perfil personal publica pero no tiene bandeja", () => 
         const harness = await withServer();
         const result = await harness.client.callTool({ name: "list_accounts", arguments: {} });
         expect(isError(result)).toBe(false);
-        const accounts = (result.structuredContent as { accounts: { id: string; personal_profile?: boolean }[] }).accounts;
+        const accounts = (
+            result.structuredContent as { accounts: { id: string; personal_profile?: boolean }[] }
+        ).accounts;
         expect(accounts.find((e) => e.id === "acc-profile")?.personal_profile).toBe(true);
         expect(accounts.find((e) => e.id === "acc-page")).not.toHaveProperty("personal_profile");
         await harness.close();
@@ -1723,17 +1812,38 @@ describe("tiktok — comentarios cuenta a cuenta", () => {
  * es una herramienta nueva: la lista es un contrato (test/protocol.test.ts).
  */
 describe("tiktok — lo que la persona tiene que elegir", () => {
-    const TIKTOK_LIMITS = { characters: { tiktok: 2200, youtube: 5000, instagram: 2200 }, title_characters: { youtube: 100 } };
+    const TIKTOK_LIMITS = {
+        characters: { tiktok: 2200, youtube: 5000, instagram: 2200 },
+        title_characters: { youtube: 100 },
+    };
     const TIKTOK_CAPABILITIES = {
-        tiktok: { publications: true, destinations: false, link: false, visibility: true, interactions: true, commercial_content: true, publish_settings: true },
-        youtube: { publications: true, destinations: false, link: false, visibility: true, made_for_kids: true },
+        tiktok: {
+            publications: true,
+            destinations: false,
+            link: false,
+            visibility: true,
+            interactions: true,
+            commercial_content: true,
+            publish_settings: true,
+        },
+        youtube: {
+            publications: true,
+            destinations: false,
+            link: false,
+            visibility: true,
+            made_for_kids: true,
+        },
         instagram: { publications: true, destinations: false, link: false },
     };
     const SETTINGS = {
         social_network: "tiktok",
         creator: { username: "nordwindcafe", nickname: "Nordwind Café" },
         visibility_options: ["public", "friends", "private"],
-        interactions: { comments: { disabled: false }, duet: { disabled: false }, stitch: { disabled: true } },
+        interactions: {
+            comments: { disabled: false },
+            duet: { disabled: false },
+            stitch: { disabled: true },
+        },
         max_video_duration_sec: 600,
         can_post: true,
     };
@@ -1765,7 +1875,12 @@ describe("tiktok — lo que la persona tiene que elegir", () => {
         const harness = await withServer();
         const result = await harness.client.callTool({
             name: "create_publication",
-            arguments: { id_account: "acc-tt", social_network: "tiktok", text: "Doce horas en frío", files: ["up-1"] },
+            arguments: {
+                id_account: "acc-tt",
+                social_network: "tiktok",
+                text: "Doce horas en frío",
+                files: ["up-1"],
+            },
         });
         expect(isError(result)).toBe(true);
         const text = textOf(result);
@@ -1836,13 +1951,24 @@ describe("tiktok — lo que la persona tiene que elegir", () => {
             organizations(ORG_A),
             ...catalog,
             settingsHandler(blocked),
-            http.post(`${BASE_URL}/organizations/org-a/accounts/acc-tt/publish`, () => HttpResponse.json({ publication: VIDEO_POST })),
+            http.post(`${BASE_URL}/organizations/org-a/accounts/acc-tt/publish`, () =>
+                HttpResponse.json({ publication: VIDEO_POST }),
+            ),
         );
         const harness = await withServer();
-        const choices = { visibility: "public", interactions: { comments: false, duet: false, stitch: false } };
+        const choices = {
+            visibility: "public",
+            interactions: { comments: false, duet: false, stitch: false },
+        };
         const now = await harness.client.callTool({
             name: "create_publication",
-            arguments: { id_account: "acc-tt", social_network: "tiktok", text: "Hoy", files: ["up-1"], ...choices },
+            arguments: {
+                id_account: "acc-tt",
+                social_network: "tiktok",
+                text: "Hoy",
+                files: ["up-1"],
+                ...choices,
+            },
         });
         expect(isError(now)).toBe(true);
         expect(textOf(now)).toContain("daily posting limit");
@@ -1850,7 +1976,14 @@ describe("tiktok — lo que la persona tiene que elegir", () => {
         const tomorrow = new Date(Date.now() + 24 * 3600 * 1000).toISOString();
         const later = await harness.client.callTool({
             name: "create_publication",
-            arguments: { id_account: "acc-tt", social_network: "tiktok", text: "Mañana", files: ["up-1"], publish_date: tomorrow, ...choices },
+            arguments: {
+                id_account: "acc-tt",
+                social_network: "tiktok",
+                text: "Mañana",
+                files: ["up-1"],
+                publish_date: tomorrow,
+                ...choices,
+            },
         });
         expect(isError(later)).toBe(false);
         await harness.close();
@@ -1882,7 +2015,12 @@ describe("tiktok — lo que la persona tiene que elegir", () => {
         const harness = await withServer();
         const result = await harness.client.callTool({
             name: "create_publication",
-            arguments: { id_account: "acc-1", social_network: "instagram", text: "Pan", visibility: "friends" },
+            arguments: {
+                id_account: "acc-1",
+                social_network: "instagram",
+                text: "Pan",
+                visibility: "friends",
+            },
         });
         expect(isError(result)).toBe(true);
         expect(textOf(result)).toContain("has no visibility setting");
@@ -1896,7 +2034,9 @@ describe("tiktok — lo que la persona tiene que elegir", () => {
             ...catalog,
             http.post(`${BASE_URL}/organizations/org-a/accounts/acc-yt/publish`, async ({ request }) => {
                 body = (await request.json()) as Record<string, unknown>;
-                return HttpResponse.json({ publication: { ...VIDEO_POST, social_network: "youtube", id_account: "acc-yt" } });
+                return HttpResponse.json({
+                    publication: { ...VIDEO_POST, social_network: "youtube", id_account: "acc-yt" },
+                });
             }),
         );
         const harness = await withServer();
@@ -1919,9 +2059,11 @@ describe("tiktok — lo que la persona tiene que elegir", () => {
     });
 
     it("los errores 25xx dicen que se pregunte otra vez, no que se reintente", () => {
-        expect(explainError(new PlanVortexError(2505, "This account cannot publish with that visibility right now"))).toContain(
-            "never picks another one",
-        );
+        expect(
+            explainError(
+                new PlanVortexError(2505, "This account cannot publish with that visibility right now"),
+            ),
+        ).toContain("never picks another one");
         expect(explainError(new PlanVortexError(2507, "Not now"))).toContain("do not retry now");
     });
 });

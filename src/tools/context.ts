@@ -151,7 +151,9 @@ export function registerContextTools(server: McpServer, ctx: Context): void {
                 "get_social_limits — and that one IS transient: waiting fixes it. STORAGE IS " +
                 "UNLIMITED too. What has a limit is how much is uploaded in a day (daily_upload_mb), " +
                 "shared by every organization of the client: it resets at midnight, and deleting " +
-                "files does not free it up.",
+                "files does not free it up. On the free plan, replies from the inbox (comments and " +
+                "private messages together) have a monthly limit too (replies_this_month); reading, " +
+                "hiding and marking as read never count. The paid plans have no reply limit.",
             inputSchema: z.object({ id_organization: OrganizationArg }),
             outputSchema: z.object({
                 limits: z.record(z.string(), z.unknown()),
@@ -185,6 +187,16 @@ export function registerContextTools(server: McpServer, ctx: Context): void {
                               used: view.daily_upload.used_mb,
                               limit: view.daily_upload.limit_mb,
                               resets_at: view.daily_upload.resets_at,
+                          },
+                      ]),
+                ...(view.replies === undefined
+                    ? []
+                    : [
+                          {
+                              metric: "replies_this_month",
+                              used: view.replies.used,
+                              limit: view.replies.limit ?? "unlimited",
+                              resets_at: view.replies.resets_at,
                           },
                       ]),
             ];

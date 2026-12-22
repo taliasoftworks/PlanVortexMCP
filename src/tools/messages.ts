@@ -136,7 +136,9 @@ export function registerMessageTools(server: McpServer, ctx: Context): void {
                 "approved template: pass template_name and template_language instead of text, and " +
                 "template_parameters with the values of its variables in order ({{1}}, {{2}}...). " +
                 "Show the user what you are about to send and let them approve it first — this " +
-                "goes out under their brand.",
+                "goes out under their brand. On the free plan a message can only answer someone " +
+                "who has already written to that account, templates are not available, and each " +
+                "message spends one of the client's replies of the month (get_plan_use).",
             inputSchema: z.object({
                 id_account: z.string(),
                 id_contact: z.string(),

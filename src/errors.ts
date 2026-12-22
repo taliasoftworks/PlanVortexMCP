@@ -557,19 +557,17 @@ function authAdvice(error: PlanVortexError, asUser: boolean): string {
         if (hosted !== undefined) return hosted;
     }
     switch (error.code) {
+        //El cupo de respuestas del plan gratuito (fase 56 del servidor): lleva cuántas, cuál es el
+        //tope y cuándo vuelve. Se dice tal cual y se para ahí: ni prueba ni «sube de plan» (trampa 12).
+        case 515:
+            return replyLimitAdvice(error, asUser);
+        //Desde la fase 56 el 516 casi siempre trae POR QUÉ: la bandeja de X, escribir primero o una
+        //plantilla en el gratuito. Sin `data` es lo de siempre: algo que el plan no incluye.
+        case 516:
+            return freeInboxAdvice(error) ?? planAdvice(error, asUser);
         case 511: //el plan no tiene usuarios suficientes
-        case 515: //el plan no incluye conversaciones
-        case 516: //la funcionalidad exige plan de pago y el cliente está en `free`
         case 542: //la funcionalidad exige el plan Custom
-            return (
-                `This is a PlanVortex PLAN limitation, not a credentials problem: the ${asUser ? "user" : "app"} is ` +
-                "authenticated and the call is well formed, but the account's plan does not include " +
-                "this. Do not retry" +
-                (asUser ? "" : ", and do not tell the user to check the server's credentials") +
-                ". Explain to the user that this feature is not part of their current plan; " +
-                "get_plan_use shows what it does include." +
-                (error.code === 542 ? " This one is only part of the Custom plan." : "")
-            );
+            return planAdvice(error, asUser);
         //Se parece al anterior y se arregla de otra manera: aquí el plan es el correcto y lo que
         //falla es el cobro. Subir de plan no lo desbloquea.
         case 517:
@@ -608,6 +606,67 @@ function authAdvice(error: PlanVortexError, asUser: boolean): string {
                 "PLANVORTEX_CLIENT_ID and PLANVORTEX_CLIENT_SECRET of this server."
             );
     }
+}
+
+/** Algo que el plan no incluye (511, 516 sin más datos, 542): ni las credenciales ni la petición. */
+function planAdvice(error: PlanVortexError, asUser: boolean): string {
+    return (
+        `This is a PlanVortex PLAN limitation, not a credentials problem: the ${asUser ? "user" : "app"} is ` +
+        "authenticated and the call is well formed, but the account's plan does not include " +
+        "this. Do not retry" +
+        (asUser ? "" : ", and do not tell the user to check the server's credentials") +
+        ". Explain to the user that this feature is not part of their current plan; " +
+        "get_plan_use shows what it does include." +
+        (error.code === 542 ? " This one is only part of the Custom plan." : "")
+    );
+}
+
+/** El 515: el cupo de respuestas del mes del plan gratuito, con sus cifras cuando vienen en `data`. */
+function replyLimitAdvice(error: PlanVortexError, asUser: boolean): string {
+    const { used, limit, resets_at } = error.data;
+    const figures =
+        typeof used === "number" && typeof limit === "number" ? ` (${used} of ${limit} this month)` : "";
+    const resets =
+        typeof resets_at === "string" && resets_at
+            ? ` It starts again on ${resets_at}.`
+            : " It starts again next month.";
+    return (
+        `The free plan's replies for this month are used up${figures}, comments and private messages ` +
+        `together.${resets} This is not a credentials problem${asUser ? "" : " and not this server's configuration"}. ` +
+        "Do not retry, and do not send the reply some other way. Reading, hiding and marking as read " +
+        "still work. Tell the user the reply could not be sent and why; the paid plans have no monthly " +
+        "reply limit."
+    );
+}
+
+/**
+ * El 516 de la bandeja en el plan gratuito, que trae en `data` qué fue: `reason` (escribir primero o
+ * una plantilla) o `social_network` (la bandeja de X). `undefined` si no trae nada de eso.
+ */
+function freeInboxAdvice(error: PlanVortexError): string | undefined {
+    const { reason, social_network } = error.data;
+    if (reason === "start_conversation") {
+        return (
+            "On the free plan a private message can only answer someone who has already written to " +
+            "that account, and this contact has not. Do not retry. Tell the user: the message can go " +
+            "out once the contact writes first."
+        );
+    }
+    if (reason === "template") {
+        return (
+            "Message templates are not part of the free plan, which only answers with free-form " +
+            "messages inside the network's window (24 hours after the contact's last message on " +
+            "WhatsApp, Messenger and Instagram). Do not retry with a template. Explain that to the user."
+        );
+    }
+    if (typeof social_network === "string" && social_network) {
+        const name = social_network === "twitter" ? "X" : social_network;
+        return (
+            `The ${name} inbox is not part of the free plan: its comments are not read or answered ` +
+            "there. The other networks' comments and messages are. Do not retry; explain that to the user."
+        );
+    }
+    return undefined;
 }
 
 /**

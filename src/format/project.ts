@@ -78,6 +78,8 @@ export interface PlanUseView {
     used: Record<string, unknown>;
     assigned: Record<string, unknown>;
     daily_upload?: { used_mb: number; limit_mb: number; resets_at: string };
+    /** Las respuestas del mes desde la bandeja. `limit: null` = sin tope (los planes de pago). */
+    replies?: { used: number; limit: number | null; resets_at: string };
 }
 
 /**
@@ -90,7 +92,12 @@ export interface PlanUseView {
  *   registros abiertos, y no como una clave nueva al lado: el esquema de salida no admite claves de
  *   más, y un plugin de ChatGPT ya publicado conserva el esquema con el que se aprobó.
  *
- * `daily_upload` se lee a mano: `planvortex` 0.14 no lo tipa, y un servidor anterior no lo manda.
+ * - **Dentro, las respuestas del mes** (fase 56 del servidor): en el plan gratuito contestar desde la
+ *   bandeja tiene un cupo al mes, comentarios y mensajes juntos. Mismo sitio que el tope del día, y
+ *   `"unlimited"` en vez de `null` en los planes de pago: un `null` en `limits` se lee como «no sé».
+ *
+ * `daily_upload` y `replies` se leen a mano: `planvortex` 0.14 no los tipa, y un servidor anterior no
+ * los manda.
  */
 export function projectPlanUse(use: PlanUse): PlanUseView {
     const daily = (use as { daily_upload?: { used: number; limit: number; resets_at: string } }).daily_upload;
@@ -99,22 +106,31 @@ export function projectPlanUse(use: PlanUse): PlanUseView {
         limit_mb: toMegabytes(daily.limit),
         resets_at: daily.resets_at,
     };
-    const limits = withoutSpace(use.limits);
-    const used = withoutSpace(use.actual_use);
-    const assigned = withoutSpace(use.actual_asigned);
-    if (!daily_upload) {
-        return { limits, used, assigned };
-    }
-    return {
-        limits: {
-            ...limits,
+    const replies = (use as { replies?: { used: number; limit: number | null; resets_at: string } }).replies;
+    const view: PlanUseView = {
+        limits: withoutSpace(use.limits),
+        used: withoutSpace(use.actual_use),
+        assigned: withoutSpace(use.actual_asigned),
+    };
+    if (daily_upload) {
+        view.limits = {
+            ...view.limits,
             daily_upload_mb: daily_upload.limit_mb,
             daily_upload_resets_at: daily_upload.resets_at,
-        },
-        used: { ...used, daily_upload_mb: daily_upload.used_mb },
-        assigned,
-        daily_upload,
-    };
+        };
+        view.used = { ...view.used, daily_upload_mb: daily_upload.used_mb };
+        view.daily_upload = daily_upload;
+    }
+    if (replies) {
+        view.limits = {
+            ...view.limits,
+            replies_this_month: replies.limit ?? "unlimited",
+            replies_resets_at: replies.resets_at,
+        };
+        view.used = { ...view.used, replies_this_month: replies.used };
+        view.replies = { used: replies.used, limit: replies.limit, resets_at: replies.resets_at };
+    }
+    return view;
 }
 
 function withoutSpace(resources: object): Record<string, unknown> {

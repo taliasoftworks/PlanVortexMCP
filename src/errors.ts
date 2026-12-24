@@ -124,6 +124,12 @@ function advice(error: PlanVortexError, asUser: boolean): string {
     if (error.code === 718) {
         return pausedAccountAdvice(error);
     }
+    //Un archivo que la red no admite ahí (fase 44 del servidor). Con `planvortex` 0.14 el 1518 llega
+    //SIN familia (su `messaging` acaba en 1512) y caería en el consejo genérico; y el 1509, que sí
+    //cae en `messaging`, se llevaría el de la ventana de 24 h, que con un archivo no dice nada.
+    if (error.code === 1518 || error.code === 1509) {
+        return attachmentAdvice(error);
+    }
     //Los dos «aquí no hay comentarios», también por código. El 2600 nació fuera de todo rango
     //—con `planvortex` 0.14 llega SIN familia—, y el 945 cae en `publication`, cuyo consejo por
     //defecto es «corrige el post»: en una bandeja eso no significa nada y manda a reescribir.
@@ -306,6 +312,45 @@ function dailyUploadAdvice(error: PlanVortexError): string {
         "do not suggest deleting files, because that does not free it up. Files already in the library " +
         "can still be published. Tell the user when it resets, and upload this one after that."
     );
+}
+
+/**
+ * El 1518 y el 1509: el archivo no cabe en lo que la red admite en ESE sitio (un mensaje privado o
+ * una respuesta). Reintentar con el mismo archivo falla igual; lo útil es saber qué admite
+ * (`get_social_capabilities`) y, si la red no lleva archivos ahí, ofrecer el texto solo.
+ */
+function attachmentAdvice(error: PlanVortexError): string {
+    const network = typeof error.data.social_network === "string" ? ` (${error.data.social_network})` : "";
+    if (error.code === 1509) {
+        return (
+            `One file per message or reply on this network${network}. Send one, and the next one in another ` +
+            "call only if the user wants it."
+        );
+    }
+    const check = "Call get_social_capabilities (message_files, reply_files) to see what it takes.";
+    switch (error.data.reason) {
+        case "files_not_supported":
+            return (
+                `This network${network} takes no file there: Bluesky private messages are text only, and ` +
+                "Instagram, YouTube, TikTok and Google Business reply to comments with text only. Do not " +
+                "retry with another file. Offer the user to send the text alone."
+            );
+        case "size": {
+            const max =
+                typeof error.data.max_size_mb === "number" ? ` (up to ${error.data.max_size_mb} MB)` : "";
+            return (
+                `The file is too heavy for this network${network}${max}. Do not retry the same file: ask ` +
+                `the user for a lighter one. ${check}`
+            );
+        }
+        case "type":
+            return (
+                `This network${network} does not take this kind of file there. Do not retry the same file. ` +
+                check
+            );
+        default:
+            return `The network${network} does not take this file there. Do not retry the same file. ${check}`;
+    }
 }
 
 /**

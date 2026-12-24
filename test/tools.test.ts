@@ -2133,3 +2133,278 @@ describe("mark_conversation_read", () => {
         await harness.close();
     });
 });
+
+/**
+ * Fase 44 del servidor: un archivo en un mensaje privado y en la respuesta a un comentario. Desde
+ * aquí solo de la biblioteca (decisión 7 del roadmap): el asistente sube con upload_media y pasa el
+ * id. Lo que se pin: el cuerpo de cada uno, los DOS mensajes de Messenger, el archivo que no salió
+ * aunque el texto sí, y las columnas de get_social_capabilities.
+ */
+describe("archivos al contestar", () => {
+    const THREAD = `${BASE_URL}/organizations/org-a/accounts/acc-fb/messages/con-1`;
+    const REPLY = `${BASE_URL}/organizations/org-a/comments/com-1/reply`;
+    const FILE_MESSAGE = {
+        _id: "msg-file",
+        id_account: "acc-fb",
+        message_type: "file_message",
+        message_errors: [],
+        message_options: { files: ["up-1"], files_urls: [] },
+        read: false,
+        creation_date: "2026-12-23T10:00:00.000Z",
+    };
+    const TEXT_MESSAGE = { ...FILE_MESSAGE, _id: "msg-text", message_type: "simple_message" };
+    const REPLY_RESULT = {
+        comment: { _id: "com-1", social_network: "facebook", replied: true, read: true },
+        reply: { text: "En azul", author: { is_own: true } },
+        credits_consumed: 0,
+    };
+
+    it("send_message con un archivo sale como file_message, y en Messenger dice que fueron dos", async () => {
+        let body: Record<string, unknown> | undefined;
+        api.use(
+            organizations(ORG_A),
+            http.post(THREAD, async ({ request }) => {
+                body = (await request.json()) as Record<string, unknown>;
+                return HttpResponse.json({ message: FILE_MESSAGE, messages: [TEXT_MESSAGE, FILE_MESSAGE] });
+            }),
+        );
+        const harness = await withServer();
+        const result = await harness.client.callTool({
+            name: "send_message",
+            arguments: {
+                id_account: "acc-fb",
+                id_contact: "con-1",
+                text: "La carta de hoy",
+                files: ["up-1"],
+            },
+        });
+        expect(isError(result)).toBe(false);
+        expect(body).toEqual({
+            message_type: "file_message",
+            text: "La carta de hoy",
+            message_options: { files: ["up-1"] },
+        });
+        expect(textOf(result)).toContain("Two messages went out");
+        expect(result.structuredContent).toEqual({ id: "msg-file", already_existed: false });
+        await harness.close();
+    });
+
+    it("un archivo sin texto vale, y no manda un text vacío", async () => {
+        let body: Record<string, unknown> | undefined;
+        api.use(
+            organizations(ORG_A),
+            http.post(THREAD, async ({ request }) => {
+                body = (await request.json()) as Record<string, unknown>;
+                return HttpResponse.json({ message: FILE_MESSAGE, messages: [FILE_MESSAGE] });
+            }),
+        );
+        const harness = await withServer();
+        const result = await harness.client.callTool({
+            name: "send_message",
+            arguments: { id_account: "acc-fb", id_contact: "con-1", files: ["up-1"] },
+        });
+        expect(isError(result)).toBe(false);
+        expect(body).toEqual({ message_type: "file_message", message_options: { files: ["up-1"] } });
+        expect(textOf(result)).toBe("The file was sent.");
+        await harness.close();
+    });
+
+    it("si el texto salió y el archivo no, no lo da por enviado", async () => {
+        api.use(
+            organizations(ORG_A),
+            http.post(THREAD, () =>
+                HttpResponse.json({
+                    message: { ...FILE_MESSAGE, message_errors: [{ code: 100, message: "Failed to fetch" }] },
+                    messages: [
+                        TEXT_MESSAGE,
+                        { ...FILE_MESSAGE, message_errors: [{ code: 100, message: "Failed to fetch" }] },
+                    ],
+                }),
+            ),
+        );
+        const harness = await withServer();
+        const result = await harness.client.callTool({
+            name: "send_message",
+            arguments: { id_account: "acc-fb", id_contact: "con-1", text: "La carta", files: ["up-1"] },
+        });
+        expect(isError(result)).toBe(true);
+        expect(textOf(result)).toContain("The text went out, but the file did not");
+        expect(textOf(result)).toContain("Failed to fetch");
+        expect(textOf(result)).toContain("Do not send the text again");
+        await harness.close();
+    });
+
+    it("una plantilla con archivo no llama al servidor", async () => {
+        api.use(organizations(ORG_A));
+        const harness = await withServer();
+        const result = await harness.client.callTool({
+            name: "send_message",
+            arguments: {
+                id_account: "acc-fb",
+                id_contact: "con-1",
+                template_name: "recordatorio",
+                template_language: "es",
+                files: ["up-1"],
+            },
+        });
+        expect(isError(result)).toBe(true);
+        expect(textOf(result)).toContain("template cannot carry a file");
+        await harness.close();
+    });
+
+    it("reply_to_comment con un archivo manda files, con o sin texto", async () => {
+        const bodies: Record<string, unknown>[] = [];
+        api.use(
+            organizations(ORG_A),
+            http.post(REPLY, async ({ request }) => {
+                bodies.push((await request.json()) as Record<string, unknown>);
+                return HttpResponse.json(REPLY_RESULT);
+            }),
+        );
+        const harness = await withServer();
+        const withText = await harness.client.callTool({
+            name: "reply_to_comment",
+            arguments: { id_comment: "com-1", text: "En azul", files: ["up-1"] },
+        });
+        const alone = await harness.client.callTool({
+            name: "reply_to_comment",
+            arguments: { id_comment: "com-1", files: ["up-1"] },
+        });
+        expect(isError(withText)).toBe(false);
+        expect(isError(alone)).toBe(false);
+        expect(bodies).toEqual([{ text: "En azul", files: ["up-1"] }, { files: ["up-1"] }]);
+        expect(textOf(withText)).toContain("published on facebook");
+        await harness.close();
+    });
+
+    it("reply_to_comment sin texto ni archivo no llama al servidor", async () => {
+        api.use(organizations(ORG_A));
+        const harness = await withServer();
+        const result = await harness.client.callTool({
+            name: "reply_to_comment",
+            arguments: { id_comment: "com-1" },
+        });
+        expect(isError(result)).toBe(true);
+        expect(textOf(result)).toContain("text of the reply, a file, or both");
+        await harness.close();
+    });
+
+    it("get_social_capabilities dice qué archivos lleva cada red, y sin la ruta se calla", async () => {
+        const attachments = {
+            whatsapp: {
+                messages: {
+                    types: [
+                        { kind: "image", mime_types: ["image/jpeg"], max_size_mb: 5 },
+                        { kind: "document", mime_types: ["application/pdf"], max_size_mb: 100 },
+                    ],
+                    max_files: 1,
+                    text_with_file: true,
+                    caption_characters: 1024,
+                    text_required: false,
+                },
+                comments: {
+                    types: [],
+                    max_files: 0,
+                    text_with_file: false,
+                    caption_characters: 0,
+                    text_required: true,
+                },
+            },
+            linkedin: {
+                messages: {
+                    types: [],
+                    max_files: 0,
+                    text_with_file: false,
+                    caption_characters: 0,
+                    text_required: true,
+                },
+                comments: {
+                    types: [{ kind: "image", mime_types: ["image/png"], max_size_mb: 8 }],
+                    max_files: 1,
+                    text_with_file: true,
+                    caption_characters: 1250,
+                    text_required: true,
+                },
+            },
+            twitter: {
+                messages: {
+                    types: [],
+                    max_files: 0,
+                    text_with_file: false,
+                    caption_characters: 0,
+                    text_required: true,
+                },
+                comments: {
+                    types: [
+                        { kind: "image", mime_types: ["image/jpeg", "image/png"], max_size_mb: 5 },
+                        { kind: "image", mime_types: ["image/gif"], max_size_mb: 15 },
+                        { kind: "video", mime_types: ["video/mp4"], max_size_mb: 100 },
+                    ],
+                    max_files: 1,
+                    text_with_file: true,
+                    caption_characters: 280,
+                    text_required: false,
+                },
+            },
+        };
+        const capabilities = {
+            whatsapp: { publications: false, messages: true, comments: false },
+            linkedin: { publications: true, messages: false, comments: true },
+            twitter: { publications: true, messages: false, comments: true },
+        };
+        const actions = {
+            linkedin: { reply: true, hide: false, delete_own: true, delete_others: true },
+            twitter: { reply: true, hide: true, delete_own: true, delete_others: false },
+        };
+        let withRoute = true;
+        api.use(
+            http.get(`${BASE_URL}/social_capabilities`, () => HttpResponse.json(capabilities)),
+            http.get(`${BASE_URL}/social_comment_actions`, () => HttpResponse.json(actions)),
+            http.get(`${BASE_URL}/social_reply_attachments`, () =>
+                withRoute
+                    ? HttpResponse.json(attachments)
+                    : HttpResponse.json({ code: 404, message: "Not found" }, { status: 404 }),
+            ),
+        );
+        const harness = await withServer();
+        const result = await harness.client.callTool({ name: "get_social_capabilities", arguments: {} });
+        const text = textOf(result);
+        //El PDF no sale: desde aquí solo se manda lo que guarda la biblioteca
+        expect(text).toContain("message_files: image up to 5 MB (optional caption up to 1024)");
+        expect(text).toContain("reply_files: image up to 8 MB (text required)");
+        //Dos entradas de imagen en X: cada una con sus formatos, o no se sabe cuál pesa 15 MB
+        expect(text).toContain(
+            "reply_files: image (jpeg, png) up to 5 MB, image (gif) up to 15 MB, video up to 100 MB " +
+                "(optional caption up to 280)",
+        );
+        expect(text).not.toContain("document");
+        expect(text).toContain("a PDF can be sent by private message from the PlanVortex panel");
+        await harness.close();
+
+        //Un servidor anterior a la ruta: la herramienta sigue contestando, sin las dos columnas
+        withRoute = false;
+        const older = await withServer();
+        const oldResult = await older.client.callTool({ name: "get_social_capabilities", arguments: {} });
+        expect(isError(oldResult)).toBe(false);
+        expect(textOf(oldResult)).not.toContain("message_files");
+        await older.close();
+    });
+
+    it("el 1518 y el 1509 dicen qué hacer con el archivo, no con la ventana de 24 h", () => {
+        const advice = (code: number, data: Record<string, unknown>) =>
+            explainError(new PlanVortexError(code, "File not accepted", { data }));
+        expect(advice(1518, { social_network: "instagram", reason: "files_not_supported" })).toContain(
+            "send the text alone",
+        );
+        expect(advice(1518, { social_network: "whatsapp", reason: "size", max_size_mb: 5 })).toContain(
+            "up to 5 MB",
+        );
+        expect(advice(1518, { social_network: "facebook", reason: "type" })).toContain(
+            "get_social_capabilities",
+        );
+        expect(advice(1509, { social_network: "facebook", max_files: 1 })).toContain("One file per message");
+        for (const code of [1518, 1509]) {
+            expect(advice(code, {})).not.toContain("24-hour");
+        }
+    });
+});

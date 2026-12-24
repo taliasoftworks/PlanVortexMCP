@@ -6,6 +6,30 @@ All notable changes to `planvortex-mcp` are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.20.0] — 2026-12-23
+
+**A private message and a reply to a comment can carry a file**: a photo or a video from the file library.
+
+### Added
+
+- `send_message` takes `files`: one upload id from `upload_media`, sent as a `file_message`, with the text optional.
+  Messenger, Instagram and WhatsApp take it. On Messenger and Instagram the network sends the text first as a
+  message of its own, and the answer says so. If the text went out and the file did not, the tool says that instead
+  of "sent", and tells the assistant not to send the text again. A template cannot carry a file.
+- `reply_to_comment` takes `files` the same way, and `text` becomes optional when there is a file: with one it is
+  the caption, and only LinkedIn requires it. Facebook, Threads, LinkedIn, Bluesky, Discord, Telegram and X take it.
+- `get_social_capabilities` reports `message_files` and `reply_files` per network: the images and videos it takes
+  there, how heavy, and what happens to the text. A server from before December 2026 does not publish them and the
+  two columns are left out. A PDF is not listed: from here files go by upload id, and the library does not keep
+  PDFs.
+- Errors 1518 (the network does not take that file there) and 1509 (more than one file) have their own advice:
+  which case it is, the weight limit when that is the reason, and to offer the text alone where the network takes no
+  file. Before, 1509 got the 24-hour window advice and 1518 the generic one.
+
+### Changed
+
+- `upload_media` says its id is also what `send_message` and `reply_to_comment` take in `files`.
+
 ## [0.19.0] — 2026-12-22
 
 **The comment and message inbox works on the free plan**, with a monthly number of replies, and the assistant now

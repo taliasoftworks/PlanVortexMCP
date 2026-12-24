@@ -10,10 +10,10 @@
  * igual que un comentario.
  */
 import * as z from "zod";
-import type { McpServer } from "@modelcontextprotocol/server";
-import type { MessageInput } from "planvortex";
+import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
+import type { Message, MessageInput } from "planvortex";
 import type { Context } from "../context.js";
-import { toolOk, ToolInputError } from "../errors.js";
+import { toolError, toolOk, ToolInputError } from "../errors.js";
 import {
     asLines,
     clampLimit,
@@ -136,7 +136,10 @@ export function registerMessageTools(server: McpServer, ctx: Context): void {
                 "approved template: pass template_name and template_language instead of text, and " +
                 "template_parameters with the values of its variables in order ({{1}}, {{2}}...). " +
                 "Show the user what you are about to send and let them approve it first — this " +
-                "goes out under their brand. On the free plan a message can only answer someone " +
+                "goes out under their brand. To send a photo or a video, upload it with upload_media " +
+                "and pass its id in files: only Messenger (facebook), Instagram and WhatsApp take a " +
+                "file in a private message, and get_social_capabilities says which kinds " +
+                "(message_files). On the free plan a message can only answer someone " +
                 "who has already written to that account, templates are not available, and each " +
                 "message spends one of the client's replies of the month (get_plan_use).",
             inputSchema: z.object({
@@ -145,7 +148,20 @@ export function registerMessageTools(server: McpServer, ctx: Context): void {
                 text: z
                     .string()
                     .min(1)
-                    .describe("The message, already approved by the user. Not used with a template.")
+                    .describe(
+                        "The message, already approved by the user. Not used with a template. With a " +
+                            "file it is optional: on WhatsApp it is the caption, and on Messenger and " +
+                            "Instagram it goes first as a message of its own.",
+                    )
+                    .optional(),
+                files: z
+                    .array(z.string().min(1))
+                    .max(1)
+                    .describe(
+                        "One upload id from upload_media, an image or a video, to send it as a file. " +
+                            "One file per message. A PDF cannot be sent from here: the file library " +
+                            "does not keep them.",
+                    )
                     .optional(),
                 template_name: z
                     .string()
@@ -183,8 +199,24 @@ export function registerMessageTools(server: McpServer, ctx: Context): void {
             if (!isTemplate && args.template_parameters !== undefined) {
                 throw new ToolInputError("template_parameters only go with template_name.");
             }
-            if (!isTemplate && !args.text) {
-                throw new ToolInputError("Pass the text of the message, or a WhatsApp template.");
+            const files = args.files ?? [];
+            if (isTemplate && files.length) {
+                throw new ToolInputError(
+                    "A template cannot carry a file here: send the template, or the file on its own.",
+                );
+            }
+            if (!isTemplate && !args.text && !files.length) {
+                throw new ToolInputError("Pass the text of the message, a file, or a WhatsApp template.");
+            }
+            if (files.length) {
+                return sendFileMessage(
+                    context,
+                    idOrganization,
+                    args.id_account,
+                    args.id_contact,
+                    files,
+                    args.text,
+                );
             }
             const body = (
                 isTemplate
@@ -282,4 +314,70 @@ export function registerMessageTools(server: McpServer, ctx: Context): void {
             return toolOk(text, { network_read: networkRead });
         },
     );
+}
+
+/**
+ * Un mensaje con archivo (fase 44 del servidor). Va por `request` y no por `messages.send()`
+ * porque la librería de la que depende este servidor desenvuelve `message` y tira `messages`, que
+ * es donde están los DOS mensajes de Messenger e Instagram: la red no junta texto y archivo, y el
+ * texto sale antes como mensaje propio. Al subir la dependencia, `messages.sendFile()`.
+ *
+ * Y se mira `message_errors` del archivo: si el texto salió y el archivo no, la respuesta es un 200
+ * con los dos guardados, y decir «enviado» haría que el modelo diera por hecho lo que no pasó.
+ */
+async function sendFileMessage(
+    context: Context,
+    idOrganization: string,
+    idAccount: string,
+    idContact: string,
+    files: string[],
+    text: string | undefined,
+): Promise<CallToolResult> {
+    const key = fingerprint("send_message", [
+        idOrganization,
+        idAccount,
+        idContact,
+        JSON.stringify([files, text ?? ""]),
+    ]);
+    const [sent, alreadyExisted] = await context.dedupe.run(key, async () => {
+        const response = await context.pv.request<{ message: Message; messages?: Message[] }>({
+            method: "POST",
+            path:
+                `/organizations/${encodeURIComponent(idOrganization)}` +
+                `/accounts/${encodeURIComponent(idAccount)}` +
+                `/messages/${encodeURIComponent(idContact)}`,
+            body: {
+                message_type: "file_message",
+                ...(text ? { text } : {}),
+                message_options: { files },
+            },
+        });
+        return {
+            message: response.data.message,
+            messages: response.data.messages ?? [response.data.message],
+        };
+    });
+    if (alreadyExisted) {
+        return toolOk("This exact file was already sent moments ago, so it was not sent twice.", {
+            id: sent.message._id,
+            already_existed: true,
+        });
+    }
+    const fileError = sent.message.message_errors?.[0];
+    if (fileError) {
+        const textWentOut = sent.messages.some(
+            (m) => m._id !== sent.message._id && !m.message_errors?.length,
+        );
+        const reason = fileError.message ? ` The network said: ${fileError.message}.` : "";
+        return toolError(
+            (textWentOut ? "The text went out, but the file did not." : "The file was not sent.") +
+                `${reason} Do not send the text again. Tell the user, and try another file only if they want to.`,
+        );
+    }
+    const summary =
+        sent.messages.length > 1
+            ? "Two messages went out: the text first and then the file, because this network does not " +
+              "put text and a file in one message. They count as one reply."
+            : "The file was sent.";
+    return toolOk(summary, { id: sent.message._id, already_existed: false });
 }

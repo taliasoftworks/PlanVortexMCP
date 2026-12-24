@@ -67,7 +67,8 @@ export function registerUploadTools(server: McpServer, ctx: Context): void {
             title: "Upload an image or video",
             description:
                 "Put an image or video into an organization's file library and get back the id " +
-                `that create_publication consumes in files. ${sourceDescription} ` +
+                "that create_publication consumes in files, and that send_message and " +
+                `reply_to_comment take to answer with a file. ${sourceDescription} ` +
                 "Accepted formats: jpg, jpeg, png, gif, mp4, heic, heif. Upload a file when you are " +
                 "going to use it: the library is not an archive, and a file that nobody uses is " +
                 "deleted after 30, 60 or 90 days, depending on the plan. Files in a scheduled post " +

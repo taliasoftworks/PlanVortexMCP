@@ -96,14 +96,17 @@ export function registerCatalogTools(server: McpServer, ctx: Context): void {
                 "create_publication reads what each account allows before posting. statistics " +
                 "says whether PlanVortex reads any metric of that network (all of them but " +
                 "WhatsApp), so do not offer get_account_metrics on an account whose network has none. " +
+                "message_files and reply_files say which files send_message and reply_to_comment " +
+                "can carry on that network, and how heavy. " +
                 "Check here before promising the user something.",
             inputSchema: z.object({}),
             annotations: { readOnlyHint: true, openWorldHint: false },
         },
         async (_args, context) => {
-            const [capabilities, actions] = await Promise.all([
+            const [capabilities, actions, attachments] = await Promise.all([
                 context.pv.catalog.socialCapabilities(),
                 context.pv.catalog.socialCommentActions(),
+                readReplyAttachments(context),
             ]);
             const rows = Object.keys(capabilities)
                 .sort()
@@ -135,11 +138,25 @@ export function registerCatalogTools(server: McpServer, ctx: Context): void {
                         comment_hide: matrix?.hide,
                         comment_delete_own: matrix?.delete_own,
                         comment_delete_others: matrix?.delete_others,
+                        ...(attachments
+                            ? {
+                                  message_files: capability?.messages
+                                      ? describeFiles(attachments[network]?.messages)
+                                      : undefined,
+                                  reply_files: matrix?.reply
+                                      ? describeFiles(attachments[network]?.comments)
+                                      : undefined,
+                              }
+                            : {}),
                     };
                 });
+            const filesNote = attachments
+                ? "\n\nFiles go by an upload id from upload_media, so only images and videos: a PDF " +
+                  "can be sent by private message from the PlanVortex panel."
+                : "";
             return toolOk(
                 `${asLines(rows)}\n\nThis MCP server never deletes anything, so the delete columns ` +
-                    "describe what the network allows, not what these tools do.",
+                    `describe what the network allows, not what these tools do.${filesNote}`,
             );
         },
     );
@@ -185,4 +202,59 @@ export function registerCatalogTools(server: McpServer, ctx: Context): void {
             );
         },
     );
+}
+
+/** Lo que una red admite en un sitio, tal como lo publica `GET /social_reply_attachments`. */
+interface AttachmentsView {
+    types: { kind: string; mime_types: string[]; max_size_mb: number }[];
+    text_with_file: boolean;
+    caption_characters: number;
+    text_required: boolean;
+}
+
+/**
+ * Qué archivos admite cada red al contestar (fase 44 del servidor). Va por `request` porque la
+ * librería de la que depende este servidor aún no tiene `catalog.socialReplyAttachments()`; al
+ * subirla, cambiarlo por el método. Un servidor sin la ruta (anterior a diciembre de 2026) no es un
+ * fallo de la herramienta: las dos columnas se quedan fuera.
+ */
+async function readReplyAttachments(
+    context: Context,
+): Promise<Record<string, { messages?: AttachmentsView; comments?: AttachmentsView }> | undefined> {
+    try {
+        const response = await context.pv.request<
+            Record<string, { messages?: AttachmentsView; comments?: AttachmentsView }>
+        >({ method: "GET", path: "/social_reply_attachments" });
+        return response.data;
+    } catch {
+        return undefined;
+    }
+}
+
+/**
+ * Una línea por sitio: los tipos que el asistente PUEDE mandar (imagen y vídeo, que son los que
+ * guarda la biblioteca; el PDF solo se sube en la llamada) con su peso, y lo que pasa con el texto.
+ */
+function describeFiles(view: AttachmentsView | undefined): string {
+    const kinds = (view?.types ?? []).filter((type) => type.kind === "image" || type.kind === "video");
+    if (!view || !kinds.length) {
+        return "none";
+    }
+    //Una clase repetida lleva sus formatos: X admite la imagen JPEG/PNG hasta 5 MB y el GIF hasta 15,
+    //y «image up to 5 MB, image up to 15 MB» no dice cuál es cuál.
+    const repeated = (kind: string) => kinds.filter((type) => type.kind === kind).length > 1;
+    const list = kinds
+        .map((type) => {
+            const formats = repeated(type.kind)
+                ? ` (${type.mime_types.map((mime) => mime.split("/")[1] ?? mime).join(", ")})`
+                : "";
+            return `${type.kind}${formats} up to ${type.max_size_mb} MB`;
+        })
+        .join(", ");
+    const text = view.text_required
+        ? "text required"
+        : view.text_with_file
+          ? `optional caption up to ${view.caption_characters}`
+          : "text goes first as a message of its own";
+    return `${list} (${text})`;
 }

@@ -107,7 +107,7 @@ export function registerCommentTools(server: McpServer, ctx: Context): void {
                 "Read a thread straight from the social network, reconciled with what PlanVortex " +
                 "stored — the network wins. Pass id_publication for a post, or id_account for a " +
                 "Google Business listing, whose reviews hang off the listing and not off any post. " +
-                "On X this costs one credit per reply returned. Telegram has no live read: its " +
+                "On X this costs credits for every reply returned. Telegram has no live read: its " +
                 "comments only exist in the PlanVortex inbox, so use list_comments there. Slack " +
                 "and Pinterest have no comment inbox at all — a Slack thread is not read by " +
                 "PlanVortex, and Pinterest does not expose a pin's comments — so do not try, and " +

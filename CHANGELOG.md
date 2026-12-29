@@ -6,6 +6,16 @@ All notable changes to `planvortex-mcp` are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.20.1] — 2026-12-29
+
+### Fixed
+
+- Error 2601 (the network rejected the action on a comment) now quotes what the network answered, with its HTTP
+  status, and tells the assistant to pass it on to the user. Before, it said "read the message above" and there was
+  nothing above to read: the server sends that sentence in `data.error` and the advice left it out.
+- `get_comment_thread` no longer says that reading a thread on X costs one credit per reply. The rate is
+  PlanVortex's and it changed; the answer says what each read spent.
+
 ## [0.20.0] — 2026-12-23
 
 **A private message and a reply to a comment can carry a file**: a photo or a video from the file library.

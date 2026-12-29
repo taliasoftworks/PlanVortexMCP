@@ -1793,6 +1793,21 @@ describe("tiktok — comentarios cuenta a cuenta", () => {
         expect(text).not.toContain("LinkedIn");
     });
 
+    it("el 2601 cita lo que contestó la red, y sin ello queda el consejo genérico", () => {
+        //La capa 3 de la fase 44: LinkedIn y Threads rechazaron una respuesta con imagen y el modelo
+        //sólo leyó «lee el mensaje de arriba», sin nada arriba.
+        const text = explainError(
+            new PlanVortexError(2601, "The social network rejected the action on the comment", {
+                data: { social_network: "linkedin", action: "reply", status: 403, error: "Not enough permissions" },
+            }),
+        );
+        expect(text).toContain('linkedin answered (HTTP 403): "Not enough permissions"');
+        expect(text).toContain("text alone");
+        expect(text).not.toContain("Read the message above");
+        const bare = explainError(new PlanVortexError(2601, "The social network rejected the action on the comment"));
+        expect(bare).toContain("Read the message above before retrying");
+    });
+
     it("ni el 2804 ni el 2603 se arreglan reintentando", () => {
         const caida = explainError(new PlanVortexError(2804, "The TikTok comments authorization expired"));
         expect(caida).toContain("Do not retry");

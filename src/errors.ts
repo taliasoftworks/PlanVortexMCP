@@ -130,6 +130,13 @@ function advice(error: PlanVortexError, asUser: boolean): string {
     if (error.code === 1518 || error.code === 1509) {
         return attachmentAdvice(error);
     }
+    //El 2601 es «la red rechazó la acción sobre el comentario», y lo que de verdad dice qué pasó es
+    //la frase de la RED, que el servidor manda en `data.error`. Sin ella el consejo genérico pide
+    //«leer el mensaje de arriba» y arriba no hay nada: lo vio la capa 3 de la fase 44 (26-12-2026),
+    //con LinkedIn y Threads rechazando una respuesta con imagen y el modelo sin saber por qué.
+    if (error.code === 2601) {
+        return networkRejectedAdvice(error);
+    }
     //Los dos «aquí no hay comentarios», también por código. El 2600 nació fuera de todo rango
     //—con `planvortex` 0.14 llega SIN familia—, y el 945 cae en `publication`, cuyo consejo por
     //defecto es «corrige el post»: en una bandeja eso no significa nada y manda a reescribir.
@@ -405,6 +412,25 @@ function noCommentsAdvice(error: PlanVortexError): string {
         "This social network has no comments in PlanVortex, so there is nothing to read or reply to " +
         "here. Do not retry. Call get_social_capabilities to see which connected networks have " +
         "comments."
+    );
+}
+
+/**
+ * El 2601 con lo que contestó la red, entre comillas y recortado: es texto de la API de la red, no
+ * de quien comentó, pero tampoco es nuestro, y el modelo lo lee mejor marcado como cita. Sin
+ * `data.error` (un servidor antiguo) queda el consejo genérico de siempre.
+ */
+function networkRejectedAdvice(error: PlanVortexError): string {
+    const generic = "Most of these are not fixed by repeating the same call.";
+    const said = typeof error.data.error === "string" ? error.data.error.trim().slice(0, 300) : "";
+    if (!said) {
+        return `Read the message above before retrying: ${generic.charAt(0).toLowerCase()}${generic.slice(1)}`;
+    }
+    const network = typeof error.data.social_network === "string" ? error.data.social_network : "The social network";
+    const status = typeof error.data.status === "number" ? ` (HTTP ${error.data.status})` : "";
+    return (
+        `${network} answered${status}: "${said}". ${generic} Tell the user what the network said; if it ` +
+        "is about the file, offer to send the text alone."
     );
 }
 

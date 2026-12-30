@@ -1798,13 +1798,20 @@ describe("tiktok — comentarios cuenta a cuenta", () => {
         //sólo leyó «lee el mensaje de arriba», sin nada arriba.
         const text = explainError(
             new PlanVortexError(2601, "The social network rejected the action on the comment", {
-                data: { social_network: "linkedin", action: "reply", status: 403, error: "Not enough permissions" },
+                data: {
+                    social_network: "linkedin",
+                    action: "reply",
+                    status: 403,
+                    error: "Not enough permissions",
+                },
             }),
         );
         expect(text).toContain('linkedin answered (HTTP 403): "Not enough permissions"');
         expect(text).toContain("text alone");
         expect(text).not.toContain("Read the message above");
-        const bare = explainError(new PlanVortexError(2601, "The social network rejected the action on the comment"));
+        const bare = explainError(
+            new PlanVortexError(2601, "The social network rejected the action on the comment"),
+        );
         expect(bare).toContain("Read the message above before retrying");
     });
 
@@ -2421,5 +2428,127 @@ describe("archivos al contestar", () => {
         for (const code of [1518, 1509]) {
             expect(advice(code, {})).not.toContain("24-hour");
         }
+    });
+});
+
+describe("get_dashboard_summary: cuánto se contesta y cuánto se tarda", () => {
+    const RANGE = {
+        from_date: "2026-12-01T00:00:00.000Z",
+        to_date: "2026-12-30T00:00:00.000Z",
+        previous_from_date: "2026-11-02T00:00:00.000Z",
+        previous_to_date: "2026-12-01T00:00:00.000Z",
+    };
+
+    async function summary(body: object): Promise<string> {
+        api.use(
+            organizations(ORG_A),
+            http.get(`${BASE_URL}/organizations/org-a/dashboard`, () =>
+                HttpResponse.json({ range: RANGE, available_blocks: {}, ...body }),
+            ),
+        );
+        const harness = await withServer();
+        const result = await harness.client.callTool({ name: "get_dashboard_summary", arguments: {} });
+        expect(isError(result)).toBe(false);
+        await harness.close();
+        return textOf(result);
+    }
+
+    it("da las cifras con palabras, el periodo anterior y qué cuenta cada una", async () => {
+        const text = await summary({
+            health: { unread_comments: 3, unanswered_low_reviews: 1 },
+            messages: { unread: 0 },
+            conversations: {
+                sources: ["comments", "messages"],
+                received: 13,
+                previous_received: 4,
+                replied: 7,
+                set_aside: 2,
+                response_rate: 0.6364,
+                previous_response_rate: 0.5,
+                response_time_seconds: 2700,
+                previous_response_time_seconds: 54_000,
+                response_time_sample: 6,
+                by_day: [],
+                reviews: { count: 2, average_rating: 3.5, previous_average_rating: 4 },
+            },
+        });
+
+        expect(text).toContain("inbox: comments, reviews and private messages");
+        expect(text).toContain("received: 13\nreceived_previous_period: 4\nanswered: 7");
+        expect(text).toContain("hidden_or_deleted_without_answer: 2");
+        expect(text).toContain("answer_rate: 64%\nanswer_rate_previous_period: 50%");
+        expect(text).toContain("median_time_to_first_answer: 45 min");
+        expect(text).toContain("median_time_to_first_answer_previous_period: 15 h");
+        expect(text).toContain("reviews_average_rating: 3.5");
+        expect(text).toContain("unread_comments: 3");
+        expect(text).toContain("unanswered_reviews_of_1_or_2_stars: 1");
+        expect(text).toContain("'received' counts things that ask for an answer");
+    });
+
+    it.each([
+        [40, "40 s"],
+        [3_600, "1 h"],
+        [55_200, "15 h 20 min"],
+        [86_390, "1 d"],
+        [183_600, "2 d 3 h"],
+    ])("%i segundos se leen «%s»", async (seconds, expected) => {
+        const text = await summary({
+            conversations: { sources: ["messages"], received: 1, replied: 1, response_time_seconds: seconds },
+        });
+        expect(text).toContain(`median_time_to_first_answer: ${expected}\n`);
+    });
+
+    it("un hueco se dice: sin bandeja no hay ceros, y sin fechas no se inventa un tiempo", async () => {
+        const without = await summary({ conversations: { sources: ["comments"] } });
+        expect(without).toContain("comments and reviews only (the role cannot read the rest)");
+        expect(without).toContain("none of the connected accounts receives them");
+        expect(without).not.toContain("received:");
+        expect(without).not.toContain("'received' counts");
+
+        const undated = await summary({
+            conversations: {
+                sources: ["comments", "messages"],
+                received: 2,
+                previous_received: 0,
+                replied: 2,
+                set_aside: 0,
+                response_rate: 1,
+            },
+        });
+        expect(undated).toContain("median_time_to_first_answer: not known");
+        expect(undated).not.toContain("answer_rate_previous_period");
+        expect(undated).not.toContain("hidden_or_deleted");
+    });
+
+    it("dice en qué organización está lo pendiente sólo cuando no es la que se ha preguntado", async () => {
+        const row = { id_organization: "org-a", name: "Panadería Norte", unread_comments: 2 };
+        expect(await summary({ pending_by_organization: [row] })).not.toContain("pending_in");
+
+        const text = await summary({
+            pending_by_organization: [
+                row,
+                { id_organization: "org-b", name: "Panadería Sur", unread_messages: 4 },
+            ],
+        });
+        expect(text).toContain("pending_in: Panadería Norte\nid_organization: org-a\nunread_comments: 2");
+        expect(text).toContain("pending_in: Panadería Sur\nid_organization: org-b\nunread_messages: 4");
+    });
+
+    it("`published` son las que salieron, no las creadas; y un servidor anterior sigue valiendo", async () => {
+        const text = await summary({
+            publications: {
+                total: 12,
+                by_state: [],
+                by_network: [],
+                by_day: [],
+                published_by_day: [
+                    { day: "2026-12-02", social_network: "instagram", total: 3 },
+                    { day: "2026-12-03", social_network: "bluesky", total: 2 },
+                ],
+            },
+        });
+        expect(text).toContain("published: 5\ncreated: 12");
+        expect(text).not.toContain("inbox:");
+        expect(text).not.toContain("unread_comments");
     });
 });

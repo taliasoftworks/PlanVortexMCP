@@ -505,6 +505,117 @@ export function compactNumbers(source: Record<string, unknown> | undefined): Rec
  * interfaz no tiene índice de cadena: pedirlo obligaría a declarar las quince con `[k: string]` y a
  * perder justo la comprobación que las hace útiles.
  */
+/**
+ * El bloque `conversations` del dashboard, a mano: `planvortex` 0.14 no lo tipa y un servidor anterior
+ * no lo manda.
+ */
+interface DashboardConversations {
+    sources: string[];
+    received?: number;
+    previous_received?: number;
+    replied?: number;
+    set_aside?: number;
+    response_rate?: number;
+    previous_response_rate?: number;
+    response_time_seconds?: number;
+    previous_response_time_seconds?: number;
+    reviews?: { count: number; average_rating: number; previous_average_rating?: number };
+}
+
+/**
+ * Cuánto llegó, cuánto se contestó y cuánto se tardó. Cada hueco se DICE con palabras, porque son
+ * respuestas distintas y un modelo que no las ve las rellena con un cero:
+ *
+ *  - sin `received`, ninguna cuenta tiene bandeja;
+ *  - con respuestas y sin mediana, no se sabe cuándo se contestó;
+ *  - con una sola fuente, el número es la mitad que el rol puede leer.
+ */
+export function projectConversations(dashboard: object): Record<string, unknown> | undefined {
+    const block = (dashboard as { conversations?: DashboardConversations }).conversations;
+    if (!block) return undefined;
+
+    const inbox =
+        block.sources.length > 1
+            ? "comments, reviews and private messages"
+            : `${block.sources[0] === "comments" ? "comments and reviews" : "private messages"} only (the role cannot read the rest)`;
+    if (block.received === undefined) {
+        return { inbox, conversations: "none of the connected accounts receives them" };
+    }
+    return {
+        inbox,
+        received: block.received,
+        received_previous_period: block.previous_received,
+        answered: block.replied,
+        hidden_or_deleted_without_answer: block.set_aside || undefined,
+        answer_rate: percentage(block.response_rate),
+        answer_rate_previous_period: percentage(block.previous_response_rate),
+        median_time_to_first_answer:
+            readableTime(block.response_time_seconds) ?? (block.replied ? "not known" : undefined),
+        median_time_to_first_answer_previous_period: readableTime(block.previous_response_time_seconds),
+        reviews: block.reviews?.count,
+        reviews_average_rating: block.reviews?.average_rating,
+        reviews_average_rating_previous_period: block.reviews?.previous_average_rating,
+    };
+}
+
+/** Los dos avisos de comentarios del bloque de salud, que tampoco están en los tipos */
+export function commentAlerts(health: object | undefined): Record<string, unknown> {
+    const alerts = (health ?? {}) as { unread_comments?: number; unanswered_low_reviews?: number };
+    return {
+        unread_comments: alerts.unread_comments,
+        unanswered_reviews_of_1_or_2_stars: alerts.unanswered_low_reviews,
+    };
+}
+
+/**
+ * En qué organización está lo pendiente, y sólo si alguna no es la que se ha preguntado: los avisos
+ * suman las hijas, y `list_comments` y `list_conversations` leen UNA organización.
+ */
+export function projectPending(dashboard: object, idOrganization: string): Record<string, unknown>[] {
+    const rows =
+        (
+            dashboard as {
+                pending_by_organization?: {
+                    id_organization: string;
+                    name: string;
+                    unread_comments?: number;
+                    unanswered_low_reviews?: number;
+                    unread_messages?: number;
+                }[];
+            }
+        ).pending_by_organization ?? [];
+    if (!rows.some((row) => row.id_organization !== idOrganization)) return [];
+    return rows.map((row) => ({
+        pending_in: row.name,
+        id_organization: row.id_organization,
+        ...commentAlerts(row),
+        unread_messages: row.unread_messages,
+    }));
+}
+
+function percentage(rate: number | undefined): string | undefined {
+    return rate === undefined ? undefined : `${Math.round(rate * 100)}%`;
+}
+
+/** «45 min», «15 h 20 min», «2 d 3 h»: dos unidades, que es con lo que se contesta la pregunta */
+function readableTime(seconds: number | undefined): string | undefined {
+    if (seconds === undefined) return undefined;
+    if (seconds < 60) return `${seconds} s`;
+    const minutes = Math.round(seconds / 60);
+    if (minutes < 60) return `${minutes} min`;
+    const hours = Math.floor(minutes / 60);
+    if (hours < 24) return joinUnits([hours, "h"], [minutes % 60, "min"]);
+    const total = Math.round(minutes / 60);
+    return joinUnits([Math.floor(total / 24), "d"], [total % 24, "h"]);
+}
+
+function joinUnits(...units: [number, string][]): string {
+    return units
+        .filter(([value]) => value > 0)
+        .map(([value, unit]) => `${value} ${unit}`)
+        .join(" ");
+}
+
 export function asLines(rows: readonly object[]): string {
     return rows
         .map((row) =>

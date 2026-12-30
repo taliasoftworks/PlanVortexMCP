@@ -6,6 +6,25 @@ All notable changes to `planvortex-mcp` are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.21.0] — 2026-12-31
+
+**The assistant can say how fast you answer**: `get_dashboard_summary` brings the comments, reviews and private
+messages of the period, how many got an answer and how long it took.
+
+### Added
+
+- `get_dashboard_summary` answers "how fast do we reply?": how many comments, reviews and private messages came
+  in, how many were answered and the median time to the first answer, each with the previous period. It also gives
+  the unread comments and the reviews of one or two stars without an answer, and says which organization they are
+  in when it is not the one asked for.
+
+### Fixed
+
+- `published` in `get_dashboard_summary` was the number of posts created in the range, drafts and scheduled ones
+  included. It is now the number that went out, and the other one is `created`.
+- The description of `get_dashboard_summary` no longer promises the plan usage, which it never returned: that is
+  `get_plan_use`.
+
 ## [0.20.1] — 2026-12-29
 
 ### Fixed

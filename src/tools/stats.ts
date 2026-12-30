@@ -12,7 +12,14 @@ import * as z from "zod";
 import type { McpServer } from "@modelcontextprotocol/server";
 import type { Context } from "../context.js";
 import { toolOk } from "../errors.js";
-import { asLines, compactNumbers, projectTopPublication } from "../format/project.js";
+import {
+    asLines,
+    commentAlerts,
+    compactNumbers,
+    projectConversations,
+    projectPending,
+    projectTopPublication,
+} from "../format/project.js";
 import { defineTool } from "./register.js";
 
 const OrganizationArg = z.string().describe("The PlanVortex organization id. Optional.").optional();
@@ -49,6 +56,11 @@ const MISSING_METRICS_NOTE =
     "followers, and on Slack the only metric there is at all is reactions — so an absent key " +
     "means 'not measured here', never 'nobody saw it'.";
 
+/** Qué cuenta el bloque de conversaciones: sin esto, «received» se lee como mensajes sueltos */
+const CONVERSATIONS_NOTE =
+    "In the inbox figures, 'received' counts things that ask for an answer: a comment, a review, or " +
+    "several private messages in a row from the same person. The time is the median, in clock time.";
+
 export function registerStatsTools(server: McpServer, ctx: Context): void {
     defineTool(
         server,
@@ -57,9 +69,12 @@ export function registerStatsTools(server: McpServer, ctx: Context): void {
             name: "get_dashboard_summary",
             title: "Get dashboard summary",
             description:
-                "The aggregate for a date range: totals by network, plan usage, unread messages, " +
-                "accounts in error and posts that failed. This is the one call for 'how did this " +
-                "month go?' — prefer it over stitching several tools together.",
+                "The aggregate for a date range: posts published, totals by network, how many comments, " +
+                "reviews and private messages came in, how many were answered and how long that took, " +
+                "plus what needs attention now: unread comments and messages, low reviews without an " +
+                "answer, accounts in error and posts that failed. This is the one call for 'how did " +
+                "this month go?' and 'how fast do we answer?' — prefer it over stitching several " +
+                "tools together. It adds up the organization and its child organizations.",
             inputSchema: z.object({
                 id_organization: OrganizationArg,
                 from_date: FromDate,
@@ -77,13 +92,23 @@ export function registerStatsTools(server: McpServer, ctx: Context): void {
             const rows: Record<string, unknown>[] = [
                 {
                     range: `${dashboard.range.from_date} to ${dashboard.range.to_date}`,
-                    published: dashboard.publications?.total,
+                    //`publications.total` son las CREADAS en el rango, borradores y programadas incluidos
+                    published: dashboard.publications?.published_by_day?.reduce(
+                        (sum, day) => sum + (day.total ?? 0),
+                        0,
+                    ),
+                    created: dashboard.publications?.total,
+                    ...commentAlerts(dashboard.health),
                     unread_messages: dashboard.messages?.unread,
                     accounts_in_error: dashboard.health?.accounts_with_errors?.length,
                     failed_publications: dashboard.health?.publications_with_errors?.length,
                     drafts: dashboard.health?.total_drafts,
                 },
             ];
+            rows.push(...projectPending(dashboard, idOrganization));
+            const conversations = projectConversations(dashboard);
+            if (conversations) rows.push(conversations);
+
             const totals = compactNumbers(dashboard.publication_metrics?.total);
             if (Object.keys(totals).length > 0) rows.push({ totals: JSON.stringify(totals) });
 
@@ -94,7 +119,8 @@ export function registerStatsTools(server: McpServer, ctx: Context): void {
                     metrics: JSON.stringify(compactNumbers(entry.metrics)),
                 });
             }
-            return toolOk(`${asLines(rows)}\n\n${MISSING_METRICS_NOTE}`);
+            const notes = conversations?.received === undefined ? [] : [CONVERSATIONS_NOTE];
+            return toolOk([asLines(rows), ...notes, MISSING_METRICS_NOTE].join("\n\n"));
         },
     );
 

@@ -8,13 +8,13 @@
         "source": "github"
     },
     "websiteUrl": "https://planvortex.com/en/docs/ai-assistants",
-    "version": "0.20.1",
+    "version": "0.21.0",
     "packages": [
         {
             "registryType": "npm",
             "registryBaseUrl": "https://registry.npmjs.org",
             "identifier": "planvortex-mcp",
-            "version": "0.20.1",
+            "version": "0.21.0",
             "runtimeHint": "npx",
             "transport": { "type": "stdio" },
             "environmentVariables": [

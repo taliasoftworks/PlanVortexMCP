@@ -426,7 +426,8 @@ function networkRejectedAdvice(error: PlanVortexError): string {
     if (!said) {
         return `Read the message above before retrying: ${generic.charAt(0).toLowerCase()}${generic.slice(1)}`;
     }
-    const network = typeof error.data.social_network === "string" ? error.data.social_network : "The social network";
+    const network =
+        typeof error.data.social_network === "string" ? error.data.social_network : "The social network";
     const status = typeof error.data.status === "number" ? ` (HTTP ${error.data.status})` : "";
     return (
         `${network} answered${status}: "${said}". ${generic} Tell the user what the network said; if it ` +
@@ -482,7 +483,8 @@ function commentActionAdvice(error: PlanVortexError): string {
  * 2500-2599: lo que la persona eligió para la publicación (quién la ve, si es para niños, y en
  * TikTok las interacciones y el contenido comercial). Casi todos llegan dentro de una publicación
  * guardada con errores; aquí caen los que se lanzan. Ninguno se arregla reintentando: se arregla
- * preguntando otra vez.
+ * preguntando otra vez. Y 2510-2515, las etiquetas de la publicación: su grupo y si el texto lo
+ * escribió una IA.
  */
 function publicationSettingsAdvice(error: PlanVortexError): string {
     switch (error.code) {
@@ -504,6 +506,25 @@ function publicationSettingsAdvice(error: PlanVortexError): string {
             return (
                 "TikTok is not taking posts from this account right now, usually its daily limit. It " +
                 "is temporary: do not retry now, offer to schedule it for later."
+            );
+        //LAS ETIQUETAS (grupo y texto hecho con IA). Se lanzan: la publicación NO se ha creado.
+        case 2510: {
+            const max = error.data["max_characters"];
+            return (
+                `The group name is not valid: it cannot be empty${typeof max === "number" ? ` and has at most ${max} characters` : ""}. ` +
+                "Nothing was saved. Shorten the name, tell the user, and use the same one in every post " +
+                "of the group."
+            );
+        }
+        case 2511:
+            return (
+                "That group belongs to another organization or has been deleted. Pass the group by its " +
+                "name instead: it is created if there is none."
+            );
+        case 2514:
+            return (
+                "The PlanVortex AI planner wrote the text of this post, and that cannot be taken back, " +
+                "not even after rewriting it. Do not retry; tell the user."
             );
         default:
             return (
@@ -538,7 +559,8 @@ function publicationAdvice(error: PlanVortexError, asUser: boolean): string {
             return (
                 "This post has already gone out, and a published post cannot be edited or " +
                 "rescheduled through PlanVortex. Do not retry. If the user wants a different text, " +
-                "it has to be a new publication."
+                "it has to be a new publication. Only its group and written_with_assistant can still " +
+                "change, sent on their own."
             );
         case 926:
             return (

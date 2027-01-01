@@ -19,8 +19,10 @@ import {
     paginationNote,
     projectPublication,
     projectPublicationDetail,
+    publicationGroupLine,
 } from "../format/project.js";
 import { fingerprint } from "../dedupe.js";
+import { findGroup } from "../groups.js";
 import { knownNetworks, validateNetworkFields, validatePublication } from "../limits.js";
 import { publishSettingsProblems, readPublishSettings } from "../publishSettings.js";
 import { defineTool } from "./register.js";
@@ -69,6 +71,58 @@ function stillProcessingNote(publication: Publication): string {
     );
 }
 
+/**
+ * LAS DOS ETIQUETAS: el grupo, para medir varias publicaciones juntas, y si el texto lo escribió una
+ * IA. PlanVortex no deduce lo segundo de que la petición venga de un asistente —a un asistente se le
+ * puede dictar un texto entero—, y quien lo sabe es el modelo que llama: por eso se le pregunta a él.
+ *
+ * El grupo se pide por NOMBRE y no por id: el servidor lo crea si no existe, y varias llamadas a la
+ * vez con el mismo nombre acaban en uno solo. Así no hace falta una herramienta para crearlos.
+ */
+interface Labels {
+    group?: string | undefined;
+    written_with_assistant?: boolean | undefined;
+}
+
+/** El trozo de cuerpo de las dos etiquetas. Un grupo vacío es `null`, que la saca del que tuviera. */
+function labelsBody(labels: Labels): Record<string, unknown> {
+    const name = labels.group?.trim();
+    return {
+        ...(name === undefined ? {} : { group: name === "" ? null : { name } }),
+        ...(labels.written_with_assistant === undefined
+            ? {}
+            : { written_with_assistant: labels.written_with_assistant }),
+    };
+}
+
+/** La lista de siempre, más el filtro que `publications.list` de `planvortex` 0.14 descartaría */
+async function listGroup(
+    context: Context,
+    idOrganization: string,
+    name: string,
+    filters: Record<string, string | number | string[]>,
+): Promise<{ data: Publication[]; total: number }> {
+    const group = await findGroup(context, idOrganization, name);
+    const response = await context.pv.request<{ publications: Publication[]; total: number }>({
+        method: "GET",
+        path: `/organizations/${idOrganization}/publish`,
+        query: { ...filters, group: [group._id] },
+    });
+    return { data: response.data.publications, total: response.data.total };
+}
+
+/** Los argumentos de `update_publication` que no tocan lo que se publica */
+const NOT_CONTENT = new Set(["id_publication", "id_organization", "group", "written_with_assistant"]);
+
+function changesContent(args: Record<string, unknown>): boolean {
+    return Object.entries(args).some(([name, value]) => value !== undefined && !NOT_CONTENT.has(name));
+}
+
+/** La fila de una publicación en el texto del resultado: la proyección más su grupo */
+function publicationLine(publication: Publication): object {
+    return { ...projectPublication(publication), ...publicationGroupLine(publication) };
+}
+
 const DestinationView = z.object({
     id: z.string(),
     name: z.string(),
@@ -86,8 +140,8 @@ export function registerPublicationTools(server: McpServer, ctx: Context): void 
             description:
                 "Posts of an organization, newest first, as a short projection: id, network, " +
                 "state, date and the first words of the text. States are draft, ready (scheduled), " +
-                "publishing, sended (published) and withErrors. Use get_publication for the full " +
-                "record of one, including why it failed.",
+                "publishing, sended (published) and withErrors. A post that belongs to a group says " +
+                "which. Use get_publication for the full record of one, including why it failed.",
             inputSchema: z.object({
                 id_organization: OrganizationArg,
                 state: z
@@ -98,6 +152,13 @@ export function registerPublicationTools(server: McpServer, ctx: Context): void 
                 from_date: z.string().describe("ISO 8601 date, inclusive.").optional(),
                 to_date: z.string().describe("ISO 8601 date, inclusive.").optional(),
                 search: z.string().describe("Free text search over the post text.").optional(),
+                group: z
+                    .string()
+                    .describe(
+                        "Only the posts of the group with this name: the one they were given in " +
+                            "create_publication or update_publication.",
+                    )
+                    .optional(),
                 limit: z.number().int().min(1).max(50).optional(),
                 offset: z.number().int().min(0).optional(),
             }),
@@ -106,7 +167,7 @@ export function registerPublicationTools(server: McpServer, ctx: Context): void 
         },
         async (args, context) => {
             const idOrganization = await context.resolveOrganization(args.id_organization);
-            const page = await context.pv.publications.list(idOrganization, {
+            const filters = {
                 limit: clampLimit(args.limit),
                 ...(args.offset === undefined ? {} : { offset: args.offset }),
                 ...(args.state === undefined ? {} : { state: args.state }),
@@ -114,10 +175,13 @@ export function registerPublicationTools(server: McpServer, ctx: Context): void 
                 ...(args.from_date === undefined ? {} : { from_date: args.from_date }),
                 ...(args.to_date === undefined ? {} : { to_date: args.to_date }),
                 ...(args.search === undefined ? {} : { search: args.search }),
-            });
+            };
+            const page = args.group?.trim()
+                ? await listGroup(context, idOrganization, args.group, filters)
+                : await context.pv.publications.list(idOrganization, filters);
             const publications = page.data.map(projectPublication);
             const note = paginationNote(publications.length, page.total, args.offset ?? 0);
-            return toolOk(`${asLines(publications)}\n\n${note}`.trim(), {
+            return toolOk(`${asLines(page.data.map(publicationLine))}\n\n${note}`.trim(), {
                 publications,
                 total: page.total,
             });
@@ -232,6 +296,9 @@ export function registerPublicationTools(server: McpServer, ctx: Context): void 
                 "An Instagram video can come back in state publishing while the network processes " +
                 "it: that is not a failure, PlanVortex finishes it by itself within minutes, and " +
                 "creating it again would publish it twice. " +
+                "When you prepare several posts together, suggest a group name to the user and pass " +
+                "the same one in group on every call, so that they can be found and compared later as " +
+                "a set. " +
                 "Always show the user what you are about to publish and let them confirm it: this " +
                 "posts publicly under their brand.",
             inputSchema: z.object({
@@ -315,6 +382,23 @@ export function registerPublicationTools(server: McpServer, ctx: Context): void 
                     )
                     .default("ready"),
                 publication_type: z.enum(["profile", "page", "group", "reels", "stories"]).default("profile"),
+                group: z
+                    .string()
+                    .describe(
+                        "Optional: the name of a set of posts that go together, such as 'January " +
+                            "launch'. Up to 80 characters. The first post with a name creates the " +
+                            "group; the rest join it by sending the same name. Nobody outside " +
+                            "PlanVortex sees it. It is not a Facebook group.",
+                    )
+                    .optional(),
+                written_with_assistant: z
+                    .boolean()
+                    .describe(
+                        "true if YOU wrote the text. Leave it out if the user wrote or dictated it, or if " +
+                            "you only corrected it. It lets the user compare the posts an AI wrote with " +
+                            "the rest; it is not sent to the network and adds no label there.",
+                    )
+                    .optional(),
                 id_organization: OrganizationArg,
             }),
             outputSchema: z.object({ publication: PublicationView, already_existed: z.boolean() }),
@@ -410,6 +494,10 @@ export function registerPublicationTools(server: McpServer, ctx: Context): void 
                     : { commercial_content: args.commercial_content }),
                 ...(args.made_for_kids === undefined ? {} : { made_for_kids: args.made_for_kids }),
                 ...(args.publish_date === undefined ? {} : { publish_date: args.publish_date }),
+                ...labelsBody({
+                    group: args.group?.trim() || undefined,
+                    written_with_assistant: args.written_with_assistant,
+                }),
             } as PublicationInput;
 
             //TRAMPA 4: si el cliente MCP se cansó de esperar, el modelo vuelve a llamar. Sin esto,
@@ -443,7 +531,8 @@ export function registerPublicationTools(server: McpServer, ctx: Context): void 
                     : `\n\nIt was SAVED but it will NOT go out as it is:\n` +
                       details.map((detail) => `- [${detail.code}] ${detail.message}`).join("\n") +
                       `\n\nFix it with update_publication; nothing has been sent to the network.`;
-            return toolOk(`${preface}${asLines([view])}${why}${stillProcessingNote(publication)}`, {
+            const line = asLines([publicationLine(publication)]);
+            return toolOk(`${preface}${line}${why}${stillProcessingNote(publication)}`, {
                 publication: view,
                 already_existed: alreadyExisted,
             });
@@ -459,7 +548,10 @@ export function registerPublicationTools(server: McpServer, ctx: Context): void 
             description:
                 "Change the text, media or scheduled date of a post that has NOT gone out yet " +
                 "(state draft or ready). A published post cannot be edited through PlanVortex; if " +
-                "you try, the error will say so. A Pinterest pin saved without a board (error 987) " +
+                "you try, the error will say so. The exceptions are group and written_with_assistant: " +
+                "passed on their own, they work on a post in any state, published included, and " +
+                "nothing is sent to the network. Use that to put posts that are already out in a " +
+                "group. A Pinterest pin saved without a board (error 987) " +
                 "is fixed here by passing destination_id. On TikTok and YouTube the visibility and " +
                 "the other settings the user chose can be changed here too.",
             inputSchema: z.object({
@@ -499,6 +591,20 @@ export function registerPublicationTools(server: McpServer, ctx: Context): void 
                     .optional(),
                 publish_date: z.string().describe("ISO 8601.").optional(),
                 state: z.enum(["draft", "ready"]).optional(),
+                group: z
+                    .string()
+                    .describe(
+                        "The name of the set of posts it goes with. It is created if there is none " +
+                            "with that name. An empty string takes the post out of its group.",
+                    )
+                    .optional(),
+                written_with_assistant: z
+                    .boolean()
+                    .describe(
+                        "true if YOU wrote the text it has now, false to take that back when the user " +
+                            "wrote it. It cannot be taken back on a post from the PlanVortex AI planner.",
+                    )
+                    .optional(),
                 id_organization: OrganizationArg,
             }),
             outputSchema: z.object({ publication: PublicationView }),
@@ -512,10 +618,28 @@ export function registerPublicationTools(server: McpServer, ctx: Context): void 
         },
         async (args, context) => {
             const idOrganization = await context.resolveOrganization(args.id_organization);
+            const labels = labelsBody(args);
+            const hasLabels = Object.keys(labels).length > 0;
+            //Las etiquetas SOLAS valen en cualquier estado y el servidor ni la publica ni la vuelve a
+            //validar. Con cualquier otro campo es una edición normal, y vuelven a mandar los estados.
+            if (hasLabels && !changesContent(args)) {
+                const labelled = await context.pv.publications.update(
+                    idOrganization,
+                    args.id_publication,
+                    labels as Partial<PublicationInput>,
+                );
+                return toolOk(asLines([publicationLine(labelled)]), {
+                    publication: projectPublication(labelled),
+                });
+            }
             const current = await context.pv.publications.get(idOrganization, args.id_publication);
             if (current.state === "sended") {
                 throw new ToolInputError(
-                    "This post is already published and cannot be edited. Create a new post instead.",
+                    "This post is already published and cannot be edited. Create a new post instead." +
+                        (hasLabels
+                            ? " Its group and written_with_assistant CAN still change: call this again " +
+                              "with only those."
+                            : ""),
                 );
             }
             //`publishing` NO es «ya salió»: crear otra aquí era el consejo que publicaba dos veces
@@ -610,9 +734,11 @@ export function registerPublicationTools(server: McpServer, ctx: Context): void 
                 ...(args.made_for_kids === undefined ? {} : { made_for_kids: args.made_for_kids }),
                 ...(args.publish_date === undefined ? {} : { publish_date: args.publish_date }),
                 ...(args.state === undefined ? {} : { state: args.state }),
+                ...labels,
             } as Partial<PublicationInput>);
-            const view = projectPublication(publication);
-            return toolOk(asLines([view]), { publication: view });
+            return toolOk(asLines([publicationLine(publication)]), {
+                publication: projectPublication(publication),
+            });
         },
     );
 

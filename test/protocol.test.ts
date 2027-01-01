@@ -50,6 +50,7 @@ const EXPECTED_TOOLS = [
     "get_dashboard_summary",
     "get_publication_stats",
     "get_top_publications",
+    "get_group_results",
     "get_account_metrics",
     "get_social_limits",
     "get_social_capabilities",
@@ -71,11 +72,11 @@ const WRITE_TOOLS = [
 ];
 
 describe("catálogo de herramientas", () => {
-    it("son treinta y dos y salen en orden determinista", async () => {
+    it("son treinta y tres y salen en orden determinista", async () => {
         const harness = await withServer();
         const listed = (await harness.client.listTools()).tools.map((tool) => tool.name);
         expect(listed).toEqual(EXPECTED_TOOLS);
-        expect(listed).toHaveLength(32);
+        expect(listed).toHaveLength(33);
         await harness.close();
     });
 
@@ -158,11 +159,11 @@ describe("catálogo de herramientas", () => {
         await harness.close();
     });
 
-    it("las veintidós de lectura se declaran readOnly", async () => {
+    it("las veintitrés de lectura se declaran readOnly", async () => {
         const harness = await withServer();
         const tools = (await harness.client.listTools()).tools;
         const readOnly = tools.filter((tool) => tool.annotations?.readOnlyHint === true);
-        expect(readOnly).toHaveLength(22);
+        expect(readOnly).toHaveLength(23);
         for (const tool of readOnly) {
             expect(WRITE_TOOLS, tool.name).not.toContain(tool.name);
         }
@@ -193,7 +194,7 @@ describe("PLANVORTEX_MCP_READ_ONLY", () => {
     it("quita las diez de escritura del listado, no las desactiva", async () => {
         const harness = await withServer({ readOnly: true });
         const listed = (await harness.client.listTools()).tools.map((tool) => tool.name);
-        expect(listed).toHaveLength(22);
+        expect(listed).toHaveLength(23);
         for (const name of WRITE_TOOLS) {
             expect(listed, name).not.toContain(name);
         }
@@ -322,7 +323,7 @@ describe("las dos eras del protocolo", () => {
         const message = (await modernCall("tools/list")) as {
             result?: { tools?: unknown[]; resultType?: string; ttlMs?: number; cacheScope?: string };
         };
-        expect(message.result?.tools).toHaveLength(32);
+        expect(message.result?.tools).toHaveLength(33);
         expect(message.result?.resultType).toBe("complete");
         //`ttlMs: 0` es el valor conservador por defecto del SDK, y con él el orden determinista de
         //`server.ts` no sirve de nada: el cliente vuelve a pedir el catálogo en cada vuelta.

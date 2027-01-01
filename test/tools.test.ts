@@ -2552,3 +2552,334 @@ describe("get_dashboard_summary: cuánto se contesta y cuánto se tarda", () => 
         expect(text).not.toContain("unread_comments");
     });
 });
+
+describe("el grupo de una publicación, y si el texto lo escribió el asistente", () => {
+    const GROUP = { _id: "g-1", name: "January launch" };
+
+    function post(extra: object = {}) {
+        return {
+            _id: "pub-1",
+            creation_date: "2026-12-31T10:00:00.000Z",
+            files: [],
+            id_account: "acc-1",
+            id_organization: "org-a",
+            publication_errors: [],
+            publication_type: "profile",
+            retries: 0,
+            social_network: "linkedin",
+            state: "ready",
+            text: "Abrimos en enero",
+            ...extra,
+        };
+    }
+
+    /** Lo que se manda a la ruta de crear o a la de editar, y lo que contesta la herramienta. */
+    async function call(name: string, args: Record<string, unknown>, answer: object) {
+        const bodies: unknown[] = [];
+        const reply = async ({ request }: { request: Request }) => {
+            bodies.push(await request.json());
+            return HttpResponse.json({ publication: answer });
+        };
+        api.use(
+            organizations(ORG_A),
+            ...catalogHandlers,
+            http.post(`${BASE_URL}/organizations/org-a/accounts/acc-1/publish`, reply),
+            http.put(`${BASE_URL}/organizations/org-a/publish/pub-1`, reply),
+        );
+        const harness = await withServer();
+        const result = await harness.client.callTool({ name, arguments: args });
+        await harness.close();
+        return { result, bodies };
+    }
+
+    /**
+     * El grupo va en el TEXTO y no en el estructurado: el plugin publicado en ChatGPT valida contra
+     * el esquema que se aprobó en su día, y una clave nueva ahí le rompe la herramienta.
+     */
+    it("create_publication manda las dos cosas, y enseña el grupo solo en el texto", async () => {
+        const { result, bodies } = await call(
+            "create_publication",
+            {
+                id_account: "acc-1",
+                social_network: "linkedin",
+                text: "Abrimos en enero",
+                group: "January launch",
+                written_with_assistant: true,
+            },
+            post({ group: GROUP }),
+        );
+
+        expect(bodies).toEqual([
+            {
+                social_network: "linkedin",
+                state: "ready",
+                publication_type: "profile",
+                text: "Abrimos en enero",
+                group: { name: "January launch" },
+                written_with_assistant: true,
+            },
+        ]);
+        expect(textOf(result)).toContain("group: January launch");
+        const { publication } = result.structuredContent as { publication: object };
+        expect(Object.keys(publication)).not.toContain("group");
+    });
+
+    it("sin ellas no se manda ninguna, ni con un grupo en blanco", async () => {
+        const { bodies } = await call(
+            "create_publication",
+            { id_account: "acc-1", social_network: "linkedin", text: "Abrimos en enero", group: "  " },
+            post(),
+        );
+
+        expect(bodies[0]).not.toHaveProperty("group");
+        expect(bodies[0]).not.toHaveProperty("written_with_assistant");
+    });
+
+    /** Sin leerla antes: la ruta de leer no está moqueada, y pedirla sería un error. */
+    it("update_publication con solo las etiquetas vale en una ya publicada", async () => {
+        const { result, bodies } = await call(
+            "update_publication",
+            { id_publication: "pub-1", group: "January launch", written_with_assistant: false },
+            post({ state: "sended", group: GROUP }),
+        );
+
+        expect(isError(result)).toBe(false);
+        expect(bodies).toEqual([{ group: { name: "January launch" }, written_with_assistant: false }]);
+        expect(textOf(result)).toContain("group: January launch");
+    });
+
+    it("un grupo vacío la saca del suyo", async () => {
+        const { result, bodies } = await call(
+            "update_publication",
+            { id_publication: "pub-1", group: "" },
+            post(),
+        );
+
+        expect(bodies).toEqual([{ group: null }]);
+        expect(textOf(result)).not.toContain("group:");
+    });
+
+    it("con un texto nuevo, una ya publicada sigue sin poder cambiarse, y se dice qué sí", async () => {
+        api.use(
+            organizations(ORG_A),
+            http.get(`${BASE_URL}/organizations/org-a/publish/pub-1`, () =>
+                HttpResponse.json({ publication: post({ state: "sended" }) }),
+            ),
+        );
+        const harness = await withServer();
+        const result = await harness.client.callTool({
+            name: "update_publication",
+            arguments: { id_publication: "pub-1", text: "Otro", group: "January launch" },
+        });
+        expect(isError(result)).toBe(true);
+        expect(textOf(result)).toContain("Create a new post instead");
+        expect(textOf(result)).toContain("with only those");
+        await harness.close();
+    });
+
+    it("get_publication dice el grupo, por dónde se creó y quién dice que el texto es de IA", async () => {
+        api.use(
+            organizations(ORG_A),
+            http.get(`${BASE_URL}/organizations/org-a/publish/pub-1`, () =>
+                HttpResponse.json({
+                    publication: post({
+                        group: GROUP,
+                        origin: { surface: "mcp_hosted", agent: "claude" },
+                        ai_generated: { text: true, image: false, text_source: "user" },
+                    }),
+                }),
+            ),
+        );
+        const harness = await withServer();
+        const text = textOf(
+            await harness.client.callTool({
+                name: "get_publication",
+                arguments: { id_publication: "pub-1" },
+            }),
+        );
+        expect(text).toContain("group: January launch");
+        expect(text).toContain("created_from: mcp_hosted (claude)");
+        expect(text).toContain('"text_source":"user"');
+        await harness.close();
+    });
+
+    describe("list_publications por el nombre del grupo", () => {
+        const groupsRoute = `${BASE_URL}/organizations/org-a/publication_groups`;
+
+        async function list(args: Record<string, unknown>) {
+            const harness = await withServer();
+            const result = await harness.client.callTool({ name: "list_publications", arguments: args });
+            await harness.close();
+            return result;
+        }
+
+        it("busca el grupo y filtra por su id, sin perder los demás filtros", async () => {
+            let asked = "";
+            api.use(
+                organizations(ORG_A),
+                http.get(groupsRoute, () =>
+                    //El nombre exacto gana aunque haya otro que también lo contenga
+                    HttpResponse.json({
+                        groups: [{ _id: "g-2", name: "January launch, part 2" }, GROUP],
+                        total: 2,
+                    }),
+                ),
+                http.get(`${BASE_URL}/organizations/org-a/publish`, ({ request }) => {
+                    asked = new URL(request.url).search;
+                    return HttpResponse.json({ publications: [post({ group: GROUP })], total: 1 });
+                }),
+            );
+
+            const result = await list({ group: "january  LAUNCH", state: ["sended"] });
+
+            expect(asked).toContain("group=g-1");
+            expect(asked).toContain("state=sended");
+            expect(textOf(result)).toContain("group: January launch");
+            const { publications } = result.structuredContent as { publications: object[] };
+            expect(Object.keys(publications[0] ?? {})).not.toContain("group");
+        });
+
+        it("un nombre que no existe es un error con los que hay, no una lista vacía", async () => {
+            api.use(
+                organizations(ORG_A),
+                http.get(groupsRoute, ({ request }) => {
+                    const searching = new URL(request.url).searchParams.has("search");
+                    return HttpResponse.json({ groups: searching ? [] : [GROUP], total: 1 });
+                }),
+            );
+
+            const result = await list({ group: "Verano" });
+
+            expect(isError(result)).toBe(true);
+            expect(textOf(result)).toContain('There is no group called "Verano"');
+            expect(textOf(result)).toContain('"January launch"');
+        });
+    });
+
+    describe("get_group_results", () => {
+        const groupsRoute = `${BASE_URL}/organizations/org-a/publication_groups`;
+        const ROW = {
+            type: "group",
+            _id: "g-1",
+            name: "January launch",
+            social_networks: ["instagram", "bluesky"],
+            publications: { published: 6, measured: 5, scheduled: 0, failed: 0 },
+            metrics: { engagement: 240, likes: 200 },
+            engagement_per_publication: 48,
+            expected_engagement_per_publication: 30,
+            engagement_vs_average: 1.6,
+            last_publish_date: "2026-01-20T09:00:00.000Z",
+            ranked: true,
+            maturing: false,
+        };
+        const PLAN = {
+            ...ROW,
+            type: "ai_plan",
+            _id: "plan-1",
+            name: "Recetas de temporada ".repeat(20),
+            template: "from_images",
+            week_start: "2026-01-12T00:00:00.000Z",
+            engagement_vs_average: 0.8,
+            ranked: false,
+        };
+
+        /** Lo que se pide a la ruta de los resultados, y lo que contesta la herramienta. */
+        async function results(args: Record<string, unknown>, answer: object) {
+            let query = new URLSearchParams();
+            api.use(
+                organizations(ORG_A),
+                http.get(groupsRoute, () => HttpResponse.json({ groups: [GROUP], total: 1 })),
+                http.get(`${groupsRoute}/results`, ({ request }) => {
+                    query = new URL(request.url).searchParams;
+                    return HttpResponse.json({
+                        range: { from_date: "2026-01-08T09:00:00.000Z", to_date: "2026-01-20T09:00:00.000Z" },
+                        sort: "engagement_per_publication",
+                        ...answer,
+                    });
+                }),
+            );
+            const harness = await withServer();
+            const result = await harness.client.callTool({ name: "get_group_results", arguments: args });
+            await harness.close();
+            return { result, query, text: textOf(result) };
+        }
+
+        /** Sin fechas por defecto: ponerle los últimos 30 días a un grupo de enero contestaría «nada». */
+        it("por su nombre pide el grupo entero, y dice qué días se han medido", async () => {
+            const { query, text } = await results({ group: "january  LAUNCH" }, { groups: [ROW], total: 1 });
+
+            expect(Object.fromEntries(query)).toEqual({ group: "g-1", limit: "10" });
+            expect(text).toContain("Measured from 2026-01-08T09:00:00.000Z to 2026-01-20T09:00:00.000Z.");
+            expect(text).toContain("group: January launch");
+            expect(text).toContain("engagement_per_post: 48");
+            expect(text).toContain("vs_your_average: 1.6x");
+            //Sin `reach` en la fila, no se inventa un 0; y sin programados, no se dice que hay 0
+            expect(text).not.toContain('"reach"');
+            expect(text).not.toContain("scheduled_posts");
+        });
+
+        it("compara grupos y planes en la misma lista, y dice cómo leerla", async () => {
+            const { result, query, text } = await results(
+                {
+                    from_date: "2026-01-01",
+                    social_network: ["instagram", "bluesky"],
+                    sort: "reach",
+                    limit: 2,
+                },
+                { groups: [ROW, PLAN], total: 5 },
+            );
+
+            expect(query.has("group")).toBe(false);
+            expect(query.getAll("social_network")).toEqual(["instagram", "bluesky"]);
+            expect(query.get("sort")).toBe("reach");
+            //El tema de un plan puede ser un párrafo: va cortado, y con el id con el que se abre
+            expect(text).toContain("ai_plan: Recetas de temporada");
+            expect(text).toContain("…");
+            expect(text).toContain("id_ai_plan: plan-1");
+            expect(text).toContain("3 more — call again with offset 2");
+            expect(text).toContain("not a bad result");
+            expect(text).toContain("do not add the rows up");
+            //Sólo texto: el plugin publicado en ChatGPT valida lo estructurado contra lo que se aprobó
+            expect(result.structuredContent).toBeUndefined();
+        });
+
+        it("un grupo que aún no ha publicado dice lo que queda, y no unos días que no son suyos", async () => {
+            const waiting = {
+                type: "group",
+                _id: "g-1",
+                name: "January launch",
+                social_networks: ["instagram"],
+                publications: { published: 0, measured: 0, scheduled: 5, failed: 0 },
+                metrics: {},
+                ranked: false,
+                maturing: true,
+            };
+            const { text } = await results({ group: "January launch" }, { groups: [waiting], total: 1 });
+
+            expect(text).toContain("Nothing from this group has gone out yet");
+            expect(text).toContain("scheduled_posts: 5");
+            expect(text).not.toContain("Measured from");
+            expect(text).not.toContain("metrics:");
+        });
+
+        it("sin nada publicado en esos días explica cómo entra una publicación en un grupo", async () => {
+            const { result, text } = await results({}, { groups: [], total: 0 });
+
+            expect(isError(result)).toBe(false);
+            expect(text).toContain("No group and no AI plan published anything");
+            expect(text).toContain("update_publication");
+        });
+    });
+
+    it("los errores de las etiquetas dicen qué hacer, y no hablan de TikTok", () => {
+        const long = explainError(
+            new PlanVortexError(2510, "Invalid group", { data: { max_characters: 80 } }),
+        );
+        expect(long).toContain("at most 80 characters");
+        const planner = explainError(new PlanVortexError(2514, "Written by the planner"));
+        expect(planner).toContain("Do not retry");
+        for (const text of [long, planner]) {
+            expect(text).not.toContain("TikTok");
+        }
+    });
+});

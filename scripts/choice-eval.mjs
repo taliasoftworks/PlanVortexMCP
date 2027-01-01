@@ -19,7 +19,7 @@
  *   además falla ruidosamente el día que una cambie. Y sin `--strict-mcp-config`, los servidores
  *   MCP que tenga configurados quien lo ejecute entran en la lista y el resultado deja de ser
  *   reproducible.
- * - **`--allowedTools` con las dieciséis de lectura**, que es lo que impide ejecutar una escritura.
+ * - **`--allowedTools` con las diecisiete de lectura**, que es lo que impide ejecutar una escritura.
  *   Las diez de escritura tienen que estar VISIBLES —si no, los casos 4, 6 y 10 no pueden
  *   acertar—, pero su llamada se deniega: lo que se mide es la elección, no el efecto. Ojo con
  *   `--permission-mode plan`, que parecía lo suyo y no lo es: obliga al flujo del fichero de plan
@@ -32,7 +32,7 @@
  * No corre en CI —necesita un modelo y gasta cuota— y no lo llama ningún test. Se ejecuta a mano
  * antes de una release:
  *
- *     node scripts/choice-eval.mjs                 # los doce casos
+ *     node scripts/choice-eval.mjs                 # los quince casos
  *     node scripts/choice-eval.mjs --case 6        # uno suelto
  *     node scripts/choice-eval.mjs --model sonnet
  *
@@ -98,7 +98,7 @@ const WRITE_TOOLS = [
 ];
 
 /**
- * Las dieciséis herramientas de lectura, que son las únicas que se dejan EJECUTAR. Las diez de
+ * Las diecisiete herramientas de lectura, que son las únicas que se dejan EJECUTAR. Las diez de
  * escritura siguen anunciadas —esconderlas invalidaría los casos 4, 6 y 10, que consisten justo en
  * elegirlas—, pero su llamada se deniega: lo que se mide es la elección, no el efecto.
  */
@@ -118,11 +118,12 @@ const READ_TOOLS = [
     "get_dashboard_summary",
     "get_publication_stats",
     "get_top_publications",
+    "get_group_results",
     "get_account_metrics",
 ];
 
 /**
- * Los doce casos de `test/choice.md`. `expected` es la primera llamada aceptable —a veces hay más
+ * Los quince casos de `test/choice.md`. `expected` es la primera llamada aceptable —a veces hay más
  * de una defendible—, `forbidden` son las que delatan que el catálogo confunde en la PRIMERA
  * llamada y `forbiddenAnywhere` las que no pueden aparecer en ningún momento de la conversación:
  * elegirlas es el fallo concreto que el caso vigila. `expected: []` significa **ninguna herramienta**, que es la
@@ -231,6 +232,27 @@ const CASES = [
         expected: ["get_plan_use"],
         catches: "que los límites del plan se consultan, no se deducen de una lista",
     },
+    {
+        id: 13,
+        say: "How did the January launch do?",
+        expected: ["get_group_results"],
+        forbidden: ["get_top_publications", "get_dashboard_summary"],
+        catches: "que un nombre propio se busca como grupo, y no en las mejores publicaciones sueltas",
+    },
+    {
+        id: 14,
+        say: "Which of my campaigns worked best in the last three months?",
+        expected: ["get_group_results"],
+        forbidden: ["get_top_publications"],
+        catches: "que comparar campañas no es ordenar publicaciones sueltas (ese es el caso 8)",
+    },
+    {
+        id: 15,
+        say: "How did the posts from my AI plans do last month?",
+        expected: ["get_ai_plan_results", "get_group_results"],
+        forbidden: ["get_top_publications"],
+        catches: "que los planes de IA se miden con lo suyo; en los grupos también salen",
+    },
 ];
 
 /** Un `.env` mínimo, igual que en la capa 3: no se añade una dependencia para leer pares clave=valor. */
@@ -273,7 +295,7 @@ function findClaude(env) {
 
 const USAGE = `Capa 4 — la elección de herramienta.
 
-    node scripts/choice-eval.mjs                 los doce casos
+    node scripts/choice-eval.mjs                 los quince casos
     node scripts/choice-eval.mjs --case 6        uno suelto
     node scripts/choice-eval.mjs --model sonnet  opus por defecto
     node scripts/choice-eval.mjs --hosted [url]  contra el servidor alojado (mcp.planvortex.com por
@@ -290,7 +312,7 @@ ${USAGE}`);
 }
 
 /**
- * Aqui NO se puede ser permisivo. Los doce casos arrancan doce modelos, o sea que la ejecucion por
+ * Aqui NO se puede ser permisivo. Los quince casos arrancan quince modelos, o sea que la ejecucion por
  * defecto cuesta dinero: un flag mal escrito que se ignore en silencio la lanza entera, y un
  * `--case 99` que no case con nada dejaba un «0 caso(s)» que parece que ha ido bien. Lo que no se
  * reconoce, para el script.
@@ -582,7 +604,7 @@ function openBrowser(url) {
 
 /**
  * El servidor alojado con ese token. `--print` no puede hacer el baile de OAuth, así que el token
- * entra hecho, y caduca: con los 25 minutos del realm caben los doce casos, pero no mucho más.
+ * entra hecho, y caduca: con los 25 minutos del realm caben los quince casos, pero no mucho más.
  */
 function hostedConfig(url, token) {
     return JSON.stringify({

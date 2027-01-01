@@ -233,6 +233,34 @@ export function projectPublication(publication: Publication): PublicationView {
 }
 
 /**
+ * Lo que manda el servidor desde diciembre de 2026 y `planvortex` 0.14 todavía no tipa: el grupo al
+ * que pertenece (para medir varias juntas) y por dónde se creó. Al subir la dependencia, sobra.
+ */
+interface PublicationLabels {
+    group?: { _id: string; name: string };
+    origin?: { surface: string; agent?: string };
+}
+
+/**
+ * El grupo de una publicación, para el TEXTO de un resultado y nunca para el estructurado.
+ *
+ * No es una clave de {@link PublicationView} a propósito: ese es el `outputSchema` de cuatro
+ * herramientas, y el plugin publicado en ChatGPT valida contra la copia que se aprobó en su día, sin
+ * propiedades de más. Una clave nueva ahí rompe las cuatro para quien lo tenga instalado.
+ */
+export function publicationGroupLine(publication: Publication): { group?: string } {
+    const { group } = publication as Publication & PublicationLabels;
+    return group?.name ? { group: group.name } : {};
+}
+
+/** Por dónde se creó, en una palabra legible: `mcp_hosted (claude)`. Sin el id de la app, que no sirve de nada aquí. */
+function createdFrom(publication: Publication): { created_from?: string } {
+    const { origin } = publication as Publication & PublicationLabels;
+    if (!origin?.surface) return {};
+    return { created_from: origin.agent ? `${origin.surface} (${origin.agent})` : origin.surface };
+}
+
+/**
  * La ficha entera de UNA publicación. Sigue sin ser el objeto crudo: `extra_data` y la cuenta
  * poblada entera no le dicen nada a un modelo, y `publication_errors` —que es justo lo que se viene
  * a mirar— sí.
@@ -255,8 +283,12 @@ export function projectPublicationDetail(publication: Publication): Record<strin
             code: detail.code,
             message: detail.message,
         })),
+        ...publicationGroupLine(publication),
+        ...createdFrom(publication),
         //Qué generó la IA (fase 16 del servidor, AI Act art. 50). Ausente = nada: se omite en vez de
-        //mandar dos `false`, que el modelo leería como una afirmación de que alguien lo comprobó.
+        //mandar dos `false`, que el modelo leería como una afirmación de que alguien lo comprobó. Desde
+        //diciembre de 2026 trae `text_source`: `planvortex` (el planificador) o `user` (lo declaró
+        //quien la creó, con `written_with_assistant`).
         ...(publication.ai_generated === undefined ? {} : { ai_generated: publication.ai_generated }),
     };
 }
@@ -477,6 +509,57 @@ export function projectTopPublication(top: TopPublication): TopPublicationView {
         ...(top.publication?.url === undefined ? {} : { url: top.publication.url }),
         metrics: compactNumbers(top.metrics),
         ...(top.engagement_base === undefined ? {} : { engagement_base: String(top.engagement_base) }),
+    };
+}
+
+/**
+ * Lo que rindió un grupo de publicaciones, o un plan de IA, a mano: `planvortex` 0.14 no conoce los
+ * grupos. Es la fila de `GET /organizations/{id}/publication_groups/results`.
+ */
+export interface GroupResult {
+    type: "group" | "ai_plan";
+    _id: string;
+    /** El nombre del grupo, o el tema del plan, que puede ser un párrafo entero */
+    name: string;
+    template?: string;
+    week_start?: string;
+    social_networks: string[];
+    publications: { published: number; measured: number; scheduled: number; failed: number };
+    metrics: Record<string, number>;
+    engagement_per_publication?: number;
+    engagement_vs_average?: number;
+    last_publish_date?: string;
+    ranked: boolean;
+    maturing: boolean;
+}
+
+/**
+ * El id va sólo en los planes, que se abren con él (`get_ai_plan`): a un grupo se le llama por su
+ * nombre en todas las herramientas. Los programados y los fallidos, sólo si los hay.
+ */
+export function projectGroupResult(result: GroupResult): Record<string, unknown> {
+    const { publications } = result;
+    return {
+        ...(result.type === "ai_plan"
+            ? {
+                  ai_plan: snippet(result.name),
+                  id_ai_plan: result._id,
+                  template: result.template,
+                  week_start: result.week_start,
+              }
+            : { group: result.name }),
+        networks: result.social_networks.join(", "),
+        published_posts: publications.published,
+        measured_posts: publications.measured,
+        scheduled_posts: publications.scheduled || undefined,
+        failed_posts: publications.failed || undefined,
+        engagement_per_post: result.engagement_per_publication,
+        vs_your_average:
+            result.engagement_vs_average === undefined ? undefined : `${result.engagement_vs_average}x`,
+        last_post: result.last_publish_date,
+        ranked: result.ranked,
+        maturing: result.maturing,
+        metrics: publications.measured > 0 ? JSON.stringify(compactNumbers(result.metrics)) : undefined,
     };
 }
 

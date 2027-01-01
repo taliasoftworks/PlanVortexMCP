@@ -1,5 +1,5 @@
 /**
- * Los números: cuatro herramientas, todas de lectura.
+ * Los números: cinco herramientas, todas de lectura.
  *
  * TRAMPA 14 EN TODAS ELLAS: **las métricas que faltan no son ceros.** Telegram y Bluesky no tienen
  * impresiones ni alcance en ninguna parte de su API —su `engagement_base` es `followers`—, y Google
@@ -14,12 +14,17 @@ import type { Context } from "../context.js";
 import { toolOk } from "../errors.js";
 import {
     asLines,
+    clampLimit,
     commentAlerts,
     compactNumbers,
+    paginationNote,
     projectConversations,
+    projectGroupResult,
     projectPending,
     projectTopPublication,
+    type GroupResult,
 } from "../format/project.js";
+import { findGroup } from "../groups.js";
 import { defineTool } from "./register.js";
 
 const OrganizationArg = z.string().describe("The PlanVortex organization id. Optional.").optional();
@@ -60,6 +65,13 @@ const MISSING_METRICS_NOTE =
 const CONVERSATIONS_NOTE =
     "In the inbox figures, 'received' counts things that ask for an answer: a comment, a review, or " +
     "several private messages in a row from the same person. The time is the median, in clock time.";
+
+/** Lo que un modelo lee mal en los resultados de los grupos: el primero como bueno y el que no compite como malo */
+const GROUP_RESULTS_NOTE =
+    "vs_your_average compares each row with the organization's own posts on the same networks over the " +
+    "same days: 1x is its usual level, so the first row can still be below 1x. ranked false means too " +
+    "few measured posts to compare, not a bad result. maturing true means the numbers are still " +
+    "moving. A post can count in an AI plan and in a group at once, so do not add the rows up.";
 
 export function registerStatsTools(server: McpServer, ctx: Context): void {
     defineTool(
@@ -209,6 +221,101 @@ export function registerStatsTools(server: McpServer, ctx: Context): void {
             }));
             const body = rows.length === 0 ? "No posts with measurements in that range." : asLines(rows);
             return toolOk(`${body}\n\n${MISSING_METRICS_NOTE}`);
+        },
+    );
+
+    defineTool(
+        server,
+        ctx,
+        {
+            name: "get_group_results",
+            title: "Compare groups of posts",
+            description:
+                "How groups of posts did: the tool for 'how did the January launch do?' (pass its name " +
+                "in group) and for 'which of my campaigns worked best?'. A group is the name that " +
+                "create_publication and update_publication take in group. The AI plans the user can " +
+                "read come in the same list. Each row adds up what its published posts achieved and " +
+                "compares it with the user's own posts on the same networks. Rows are ordered by " +
+                "interactions per measured post, not by the total, which only rewards having more " +
+                "posts. For single posts use get_top_publications.",
+            inputSchema: z.object({
+                id_organization: OrganizationArg,
+                group: z
+                    .string()
+                    .describe(
+                        "Only the group with this name. Without dates it is measured whole, however old it is.",
+                    )
+                    .optional(),
+                from_date: z
+                    .string()
+                    .describe(
+                        "ISO 8601 date. A group counts only what it published in the range. Defaults to " +
+                            "the last 30 days, except with group.",
+                    )
+                    .optional(),
+                to_date: ToDate,
+                social_network: z
+                    .array(z.string())
+                    .describe("Count only the posts on these networks.")
+                    .optional(),
+                sort: z
+                    .enum([
+                        "engagement_per_publication",
+                        "engagement",
+                        "impressions",
+                        "reach",
+                        "last_publish_date",
+                    ])
+                    .describe("Defaults to engagement_per_publication. Always highest or newest first.")
+                    .optional(),
+                limit: z.number().int().min(1).max(50).optional(),
+                offset: z.number().int().min(0).optional(),
+            }),
+            annotations: { readOnlyHint: true, openWorldHint: false },
+        },
+        async (args, context) => {
+            const idOrganization = await context.resolveOrganization(args.id_organization);
+            const name = args.group?.trim();
+            const group = name ? await findGroup(context, idOrganization, name) : undefined;
+            //Por `request` porque `planvortex` 0.14 no conoce los grupos
+            const { data: results } = await context.pv.request<{
+                range: { from_date: string; to_date: string };
+                groups: GroupResult[];
+                total: number;
+            }>({
+                method: "GET",
+                path: `/organizations/${idOrganization}/publication_groups/results`,
+                query: {
+                    ...(group === undefined ? {} : { group: [group._id] }),
+                    ...(args.from_date === undefined ? {} : { from_date: args.from_date }),
+                    ...(args.to_date === undefined ? {} : { to_date: args.to_date }),
+                    ...(args.social_network === undefined ? {} : { social_network: args.social_network }),
+                    ...(args.sort === undefined ? {} : { sort: args.sort }),
+                    limit: clampLimit(args.limit),
+                    ...(args.offset === undefined ? {} : { offset: args.offset }),
+                },
+            });
+
+            if (results.total === 0) {
+                return toolOk(
+                    "No group and no AI plan published anything in that range. Posts join a group with the " +
+                        "group parameter of update_publication, also when they are already published.",
+                );
+            }
+            //Un grupo pedido por su nombre sale aunque no haya publicado, y entonces no hay días que decir
+            const nothingOut = group !== undefined && results.groups[0]?.publications.published === 0;
+            const inRange = args.from_date !== undefined || args.to_date !== undefined;
+            return toolOk(
+                [
+                    nothingOut
+                        ? `Nothing from this group ${inRange ? "went out in that range" : "has gone out yet"}, so there is nothing to measure.`
+                        : `Measured from ${results.range.from_date} to ${results.range.to_date}.`,
+                    asLines(results.groups.map(projectGroupResult)),
+                    paginationNote(results.groups.length, results.total, args.offset ?? 0),
+                    GROUP_RESULTS_NOTE,
+                    MISSING_METRICS_NOTE,
+                ].join("\n\n"),
+            );
         },
     );
 

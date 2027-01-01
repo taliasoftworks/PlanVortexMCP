@@ -163,6 +163,10 @@ live("los números", () => {
         await call("get_top_publications", { limit: 3 });
     });
 
+    it("get_group_results", async () => {
+        await call("get_group_results", { limit: 3 });
+    });
+
     it("get_publication_stats, si hay un id en el entorno", async () => {
         if (!env.PLANVORTEX_LIVE_PUBLICATION_ID) return;
         await call("get_publication_stats", { id_publication: env.PLANVORTEX_LIVE_PUBLICATION_ID });

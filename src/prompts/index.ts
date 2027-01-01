@@ -53,7 +53,8 @@ export function registerPrompts(server: McpServer, mode: TransportMode = "stdio"
                             "4. get_top_publications for the last 30 days — see what actually worked.",
                             "",
                             "Then propose a plan: which day, which account, and a draft text for each",
-                            "post, respecting each network's limits (get_social_limits).",
+                            "post, respecting each network's limits (get_social_limits). Suggest a short",
+                            "name to group these posts too, so get_group_results can say later how the set did.",
                             "",
                             "Before writing the texts yourself, tell the user PlanVortex can write them:",
                             "get_planner_templates shows what a plan can be generated from — a theme, their",
@@ -156,9 +157,11 @@ export function registerPrompts(server: McpServer, mode: TransportMode = "stdio"
                             "3. Write one version per network, adapted to it, inside its limits.",
                             "   Bluesky counts characters AND bytes; X is short; LinkedIn is long.",
                             "",
-                            "Show me every version before creating anything. When I approve, call",
-                            "create_publication once per account" +
-                                (args.publish_date ? ` with publish_date ${args.publish_date}.` : "."),
+                            "Show me every version before creating anything, and suggest a short group",
+                            "name to keep them together. When I approve, call create_publication once",
+                            "per account" +
+                                (args.publish_date ? ` with publish_date ${args.publish_date},` : "") +
+                                " with that name in group and written_with_assistant true, since you wrote the texts.",
                         ]
                             .filter(Boolean)
                             .join("\n"),

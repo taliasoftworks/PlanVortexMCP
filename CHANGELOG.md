@@ -6,6 +6,31 @@ All notable changes to `planvortex-mcp` are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.22.0] — 2027-01-01
+
+**Posts prepared together can share a group**, so you can ask for them, and for how they did, by its name.
+
+### Added
+
+- `create_publication` and `update_publication` take `group`: a name such as "January launch". The first post
+  creates the group and the rest join it by sending the same name. In `update_publication` an empty string takes
+  the post out.
+- Both take `written_with_assistant` too: the assistant says that it wrote the text, and not that the user
+  dictated it. It is stored for comparing those posts with the rest and is never sent to the network.
+- `list_publications` takes `group`, the name. With one that does not exist, the answer lists the groups there are.
+- `get_group_results`, a new tool: "how did the January launch do?" and "which of my campaigns worked best?". It
+  says what each group achieved with its published posts and compares it with your usual posts on the same networks.
+  A group asked for by name is measured whole; with dates, only what it published in them. The AI plans come in the
+  same list. The hosted connection of ChatGPT shows it once OpenAI approves it.
+- `get_publication` says the group of the post and where it was created (`created_from`: the panel, an assistant,
+  the API, the AI planner or an RSS feed).
+
+### Changed
+
+- `update_publication` works on a published post when it only carries `group` or `written_with_assistant`. Nothing
+  is sent to the network. Any other change to a published post is still refused.
+- The `weekly_plan` and `publish_from_brief` prompts suggest a group name for the posts they prepare.
+
 ## [0.21.0] — 2026-12-31
 
 **The assistant can say how fast you answer**: `get_dashboard_summary` brings the comments, reviews and private

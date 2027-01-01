@@ -47,7 +47,7 @@ unread?"_
 
 ## What it can do
 
-Thirty-two tools, grouped by what they act on — and a thirty-third, `create_ai_plan`, that you
+Thirty-three tools, grouped by what they act on — and a thirty-fourth, `create_ai_plan`, that you
 switch on yourself (see [Generating with AI](#generating-with-ai)).
 
 | Group      | Tools                                                                                                                                    |
@@ -58,8 +58,15 @@ switch on yourself (see [Generating with AI](#generating-with-ai)).
 | Media      | `upload_media`                                                                                                                           |
 | Comments   | `list_comments`, `get_comment_thread`, `reply_to_comment`, `hide_comment`, `mark_comment_read`                                           |
 | Messages   | `list_conversations`, `list_messages`, `send_message`, `mark_conversation_read`                                                          |
-| Numbers    | `get_dashboard_summary`, `get_publication_stats`, `get_top_publications`, `get_account_metrics`                                          |
+| Numbers    | `get_dashboard_summary`, `get_publication_stats`, `get_top_publications`, `get_group_results`, `get_account_metrics`                     |
 | Catalog    | `get_social_limits`, `get_social_capabilities`, `create_connect_link`                                                                    |
+
+Several posts prepared at once can share a **group**: a name such as "January launch" that
+`create_publication` and `update_publication` take in `group`. Then ask "how did the January launch
+do?" and `get_group_results` compares it with your usual posts on the same networks. It also works on
+posts that are already published. And when the assistant writes the text itself, it says so in
+`written_with_assistant`, so you can compare those posts with the ones you wrote. Neither is sent to
+the social network.
 
 Plus three prompts — `weekly_plan`, `inbox_triage`, `publish_from_brief` — and four resources with
 the per-network limits, capabilities, comment matrix and your organizations.
